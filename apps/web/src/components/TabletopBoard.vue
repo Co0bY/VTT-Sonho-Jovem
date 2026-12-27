@@ -51,16 +51,20 @@ function drawSector(graphics: Graphics, area: Sector, color: number, alpha: numb
 }
 
 function drawTokenMarkers(item: Container, token: Token, top: number, width: number) {
+  const size = 1.15 * Math.min(1, Math.max(0.65, width * camera.scale / 48))
+  const right = width / 2 + 9 / camera.scale
+  const bottom = top - 8 * size / camera.scale
+  let shieldHalf = 13
   if (token.defense != null) {
     const shield = new Container()
     shield.label = `CA ${token.defense}`
-    const size = 1.15 * Math.min(1, Math.max(0.65, width * camera.scale / 48))
     shield.scale.set(size / camera.scale)
-    shield.position.set(width / 2 + 9 / camera.scale, top - 8 * size / camera.scale)
+    shield.position.set(right, bottom)
     const value = new Text({ text: String(token.defense), style: {
       fontFamily: 'Arial', fontWeight: 'bold', fontSize: 13, fill: 0xffffff,
     } })
     const half = Math.max(13, value.width / 2 + 4)
+    shieldHalf = half
     const outline = new Graphics().moveTo(0, -16).lineTo(half, -12).lineTo(half, 0)
       .quadraticCurveTo(half, 10, 0, 15).quadraticCurveTo(-half, 10, -half, 0)
       .lineTo(-half, -12).closePath().fill(0x20243c).stroke({ color: 0xf3cf89, width: 1.5 })
@@ -71,6 +75,25 @@ function drawTokenMarkers(item: Container, token: Token, top: number, width: num
     value.y = 3
     shield.addChild(outline, title, value)
     item.addChild(shield)
+  }
+  if (token.observation != null) {
+    const eye = new Container()
+    eye.label = `Observação ${token.observation}`
+    const value = new Text({ text: String(token.observation), style: {
+      fontFamily: 'Arial', fontWeight: 'bold', fontSize: 13, fill: 0xffffff,
+    } })
+    const half = Math.max(14, value.width / 2 + 4)
+    eye.scale.set(size / camera.scale)
+    eye.position.set(right - (shieldHalf + half + 4) * size / camera.scale, bottom)
+    const badge = new Graphics().roundRect(-half, -15, half * 2, 29, 10)
+      .fill(0x20243c).stroke({ color: 0x8cdeea, width: 1.5 })
+    const iris = new Graphics().moveTo(-8, -7).quadraticCurveTo(0, -16, 8, -7)
+      .quadraticCurveTo(0, 2, -8, -7).closePath().fill(0x8cdeea)
+      .circle(0, -7, 3).fill(0x20243c).circle(1, -8, 1).fill(0xffffff)
+    value.anchor.set(.5)
+    value.y = 5
+    eye.addChild(badge, iris, value)
+    item.addChild(eye)
   }
   const settings = token.settings
   const bars = token.display_bars ?? settings?.bars ?? []

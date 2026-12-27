@@ -15,8 +15,11 @@ const props = defineProps<{
   save?: (tokenId: string, properties: TokenPropertiesUpdate) => Promise<boolean>
 }>()
 const emit = defineEmits<{ close: [] }>()
-const defense = ref<number | ''>('')
-const observation = ref<number | ''>('')
+const attributes = [
+  { key: 'defense', field: 'defenseFieldId', label: 'Defesa (CA)', placeholder: 'CA' },
+  { key: 'observation', field: 'observationFieldId', label: 'Observação', placeholder: 'Percepção passiva' },
+] as const
+const manual = ref<Record<'defense' | 'observation', number | ''>>({ defense: '', observation: '' })
 const settings = ref(editableTokenSettings())
 const tab = ref('properties')
 const saveState = ref(false)
@@ -24,7 +27,8 @@ const linkedDraft = ref<Record<string, number | ''>>({})
 const fieldsById = computed(() => new Map(props.fields.map(field => [field.id, field])))
 
 function linkedValue(id: string) {
-  if (Object.hasOwn(linkedDraft.value, id)) return linkedDraft.value[id]!
+  const draft = linkedDraft.value[id]
+  if (draft !== undefined) return draft
   const raw = fieldsById.value.get(id)?.value.trim()
   const numeric = raw ? Number(raw.replace(',', '.')) : NaN
   return Number.isInteger(numeric) ? numeric : ''
@@ -56,8 +60,8 @@ const lightRanges = [{ key: 'bright', label: 'Alcance da luz intensa' }, { key: 
 
 let initial = ''
 watch(() => props.token?.id, () => {
-  defense.value = props.token?.defense ?? ''
-  observation.value = props.token?.observation ?? ''
+  manual.value.defense = props.token?.defense ?? ''
+  manual.value.observation = props.token?.observation ?? ''
   settings.value = editableTokenSettings(props.token?.settings)
   tab.value = 'properties'
   saveState.value = false
@@ -67,14 +71,15 @@ watch(() => props.token?.id, () => {
 
 function properties(): TokenPropertiesUpdate {
   const linkedIds = new Set(settings.value.bars.flatMap(bar => [bar.valueFieldId, bar.maxFieldId]))
+  for (const attribute of attributes) linkedIds.add(settings.value[attribute.field])
   const entries = Object.entries(linkedDraft.value)
     .filter(([id]) => linkedIds.has(id))
     .map(([id, value]) => [id, value === '' ? null : value])
   return {
     save_state: saveState.value,
     ...(entries.length ? { field_updates: Object.fromEntries(entries) } : {}),
-    defense: defense.value === '' ? null : defense.value,
-    observation: observation.value === '' ? null : observation.value,
+    defense: manual.value.defense === '' ? null : manual.value.defense,
+    observation: manual.value.observation === '' ? null : manual.value.observation,
     settings: {
       ...settings.value,
       bars: settings.value.bars.map(bar => ({
@@ -120,19 +125,25 @@ async function save() {
         <component :is="embedded ? 'div' : 'form'" @submit.prevent="save">
           <section v-if="tab === 'properties'" aria-label="Propriedades">
             <div class="token-property-fields">
-              <label>Defesa (CA)
-                <input v-model.number="defense" type="number" step="1" min="-2147483648" max="2147483647"
-                  inputmode="numeric" placeholder="CA" :disabled="busy">
-              </label>
-              <label>Observação
-                <input v-model.number="observation" type="number" step="1" min="-2147483648" max="2147483647"
-                  inputmode="numeric" placeholder="Percepção passiva" :disabled="busy">
-              </label>
+              <div v-for="attribute in attributes" :key="attribute.key">
+                <label>{{ attribute.label }}
+                  <FilterSelect :model-value="settings[attribute.field] ?? ''" :options="optionsForLink(settings[attribute.field])"
+                    :aria-label="`Vínculo de ${attribute.label}`" :disabled="busy"
+                    @update:model-value="settings[attribute.field]=$event || undefined" />
+                </label>
+                <input v-if="!settings[attribute.field]" v-model.number="manual[attribute.key]" type="number"
+                  step="1" min="-2147483648" max="2147483647" inputmode="numeric"
+                  :aria-label="attribute.label" :placeholder="attribute.placeholder" :disabled="busy">
+                <input v-else type="number" step="1" min="-2147483648" max="2147483647"
+                  :aria-label="attribute.label" :value="linkedValue(settings[attribute.field]!)"
+                  :disabled="embedded || busy || !fieldsById.has(settings[attribute.field]!) || fieldsById.get(settings[attribute.field]!)?.readOnly"
+                  @input="editLinkedValue(settings[attribute.field]!,$event)">
+              </div>
             </div>
             <label class="table-checkbox">
               <input v-model="settings.privateDefense" type="checkbox" :disabled="busy"> Visível somente ao mestre
             </label>
-            <p class="privacy-hint">O dono do token também vê a CA. Desmarque para mostrar o escudo aos demais jogadores.</p>
+            <p class="privacy-hint">A Observação é exclusiva do mestre e do dono. O dono também vê a CA. Desmarque para mostrar o escudo aos demais jogadores.</p>
             <fieldset v-for="(bar,index) in settings.bars" :key="index" class="token-fieldset" :disabled="busy">
               <legend><span class="color-dot" :style="{ background: tokenBarColor(index) }"></span>Barra {{ index + 1 }}</legend>
               <div class="token-property-fields">

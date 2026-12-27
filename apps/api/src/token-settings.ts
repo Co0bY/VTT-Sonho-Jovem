@@ -28,21 +28,24 @@ function range(value: Record<string, unknown>) {
 }
 
 type Bar = { value: number | null; max: number | null; valueFieldId?: string; maxFieldId?: string }
-function barFieldId(value: unknown) {
+function linkedFieldId(value: unknown) {
   if (value === undefined) return undefined
   if (typeof value !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value)) return invalid()
   return value
 }
 
-export function resolvedBars(bars: Bar[], sheet: StoredSheet | null) {
+export function tokenFieldResolver(sheet: StoredSheet | null) {
   const fields = sheet?.version === 2 ? sheet.pages.flatMap(page => page.fields) : sheet?.fields ?? []
   const values = new Map(fields.map(field => [field.id, field.value]))
-  function resolve(id: string | undefined, manual: number | null, minimum: number) {
+  return function resolve(id: string | undefined, manual: number | null, minimum = -2147483648) {
     if (id === undefined) return manual
     const raw = values.get(id)?.trim()
     const value = raw && /^[-+]?\d+(?:[.,]0+)?$/.test(raw) ? Number(raw.replace(',', '.')) : NaN
     return Number.isInteger(value) && value >= minimum && value <= 2147483647 ? value : null
   }
+}
+
+export function resolvedBars(bars: Bar[], resolve: ReturnType<typeof tokenFieldResolver>) {
   return bars.map(bar => {
     const value = resolve(bar.valueFieldId, bar.value, -2147483648)
     const max = resolve(bar.maxFieldId, bar.max, 1)
@@ -51,19 +54,21 @@ export function resolvedBars(bars: Bar[], sheet: StoredSheet | null) {
 }
 
 export function tokenSettings(input: unknown) {
-  const { privateDefense, bars, auras, conditions, image, vision, light } = record(input)
+  const { defenseFieldId, observationFieldId, privateDefense, bars, auras, conditions, image, vision, light } = record(input)
   if (!Array.isArray(bars) || bars.length > 12) return invalid()
   const imageData = record(image)
   const visionData = record(vision)
   if (!Array.isArray(conditions) || conditions.some(id => typeof id !== 'string' || !conditionIds.has(id))
     || conditions.length !== new Set(conditions).size) return invalid()
   return {
+    defenseFieldId: linkedFieldId(defenseFieldId),
+    observationFieldId: linkedFieldId(observationFieldId),
     ...(privateDefense === undefined ? {} : { privateDefense: boolean(privateDefense) }),
     bars: bars.map(record).map(bar => ({
       value: bar.value === null ? null : integer(bar.value, -2147483648, 2147483647, 'Valor da barra'),
       max: bar.max === null ? null : integer(bar.max, 1, 2147483647, 'Máximo da barra'),
-      valueFieldId: barFieldId(bar.valueFieldId),
-      maxFieldId: barFieldId(bar.maxFieldId),
+      valueFieldId: linkedFieldId(bar.valueFieldId),
+      maxFieldId: linkedFieldId(bar.maxFieldId),
     })),
     auras: settingsArray(auras, 2).map(aura => {
       if ((aura.shape !== 'circle' && aura.shape !== 'square') || typeof aura.color !== 'string'
@@ -77,15 +82,18 @@ export function tokenSettings(input: unknown) {
   }
 }
 
-export function applyLinkedBarUpdates(sheet: StoredSheet, bars: Bar[], raw: unknown): StoredSheet {
+export function applyLinkedTokenUpdates(sheet: StoredSheet, settings: {
+  bars?: Bar[]; defenseFieldId?: string; observationFieldId?: string
+}, raw: unknown): StoredSheet {
+  const bars = settings.bars ?? []
   const entries = Object.entries(record(raw))
-  const linked = new Set(bars.flatMap(bar => [bar.valueFieldId, bar.maxFieldId]))
+  const linked = new Set([settings.defenseFieldId, settings.observationFieldId, ...bars.flatMap(bar => [bar.valueFieldId, bar.maxFieldId])])
   const maximums = new Set(bars.map(bar => bar.maxFieldId))
   const fields = sheet.version === 2 ? sheet.pages.flatMap(page => page.fields) : sheet.fields
   const updated = new Map<string, string>()
   for (const [id, input] of entries) {
     const field = fields.find(item => item.id === id)
-    if (!field || !linked.has(id)) throw new BadRequestException('O campo precisa estar vinculado a uma barra deste token.')
+    if (!field || !linked.has(id)) throw new BadRequestException('O campo precisa estar vinculado a uma propriedade deste token.')
     if ('readOnly' in field && field.readOnly) throw new BadRequestException(`${field.label} está em somente leitura.`)
     const value = input === null ? '' : String(integer(input, maximums.has(id) ? 1 : -2147483648, 2147483647, field.label))
     if ((field.type === 'bar' && (value === '' || Number(value) < 0 || Number(value) > field.maximum))

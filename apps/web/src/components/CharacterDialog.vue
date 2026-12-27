@@ -362,7 +362,7 @@ onBeforeUnmount(()=>{closeSheetWindow();releasePages();for(const kind of kinds)r
           <p v-if="macroStatus" role="status">{{ macroStatus }}</p>
         </section>
       <section v-if="open && !readOnly" v-show="tab === 'token'" role="tabpanel" aria-label="Propriedades do token">
-        <p class="character-hint">As propriedades valem para novos mapas. Alterar a CA ou sua visibilidade também atualiza os tokens existentes. Edite valores vinculados na aba Ficha.</p>
+        <p class="character-hint">As propriedades valem para novos mapas. Alterações na CA, na Observação e nos vínculos desses valores também se aplicam aos tokens existentes. Edite valores vinculados na aba Ficha.</p>
         <TokenPropertiesDialog ref="tokenEditor" embedded :unit="unit" :busy="busy" :fields="macroFields"
           :token="{ id: character?.id ?? 'new', name, color, token_url: preview('token') ?? null,
             defense: null, observation: null, ...character?.token_state }" />

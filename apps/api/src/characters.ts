@@ -7,7 +7,7 @@ import { Storage } from './storage'
 import { layer } from './layers'
 import { imageSize } from 'image-size'
 import { minimumTokenSize } from './grid'
-import { applyLinkedBarUpdates, tokenSettings } from './token-settings'
+import { applyLinkedTokenUpdates, tokenSettings } from './token-settings'
 import { integer, position } from './tabletop-rules'
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -157,10 +157,19 @@ export class Characters {
         character.token_state = profile
         const prior = previous?.token_state
         const restricted = profile.settings.privateDefense ?? true
-        if (profile.defense !== (prior?.defense ?? null) || restricted !== (prior?.settings?.privateDefense ?? true)) {
+        if (profile.defense !== (prior?.defense ?? null) || restricted !== (prior?.settings?.privateDefense ?? true)
+          || profile.settings.defenseFieldId !== prior?.settings?.defenseFieldId) {
           await client.query(`UPDATE tabletop_tokens SET defense=$1,
-            settings=jsonb_set(settings,'{privateDefense}',to_jsonb($2::boolean))
-            WHERE character_id=$3 AND campaign_id=$4`, [profile.defense, restricted, character.id, access.campaign.id])
+            settings=(settings-'defenseFieldId') || $2::jsonb
+            WHERE character_id=$3 AND campaign_id=$4`, [profile.defense,
+            { privateDefense: restricted, defenseFieldId: profile.settings.defenseFieldId }, character.id, access.campaign.id])
+        }
+        if (profile.observation !== (prior?.observation ?? null)
+          || profile.settings.observationFieldId !== prior?.settings?.observationFieldId) {
+          await client.query(`UPDATE tabletop_tokens SET observation=$1,
+            settings=(settings-'observationFieldId') || $2::jsonb
+            WHERE character_id=$3 AND campaign_id=$4`, [profile.observation,
+            { observationFieldId: profile.settings.observationFieldId }, character.id, access.campaign.id])
         }
       }
       await client.query('COMMIT')
@@ -218,7 +227,7 @@ export class Characters {
 
       const updatedSettings = settings ?? token.settings
       if (body.field_updates !== undefined) {
-        const sheet = applyLinkedBarUpdates(character.sheet, updatedSettings.bars ?? [], body.field_updates)
+        const sheet = applyLinkedTokenUpdates(character.sheet, updatedSettings, body.field_updates)
         await client.query('UPDATE tabletop_characters SET sheet=$1 WHERE id=$2 AND campaign_id=$3',
           [sheet, identity.character_id, campaign])
       }

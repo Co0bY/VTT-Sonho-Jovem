@@ -1,4 +1,4 @@
-import { resolvedBars } from './token-settings'
+import { resolvedBars, tokenFieldResolver } from './token-settings'
 import { Query, Body, Controller, Get, Post, Param, Req, Res, Injectable, Module, UnauthorizedException, BadRequestException, ForbiddenException, ConflictException, NotFoundException, HttpException, UseInterceptors, UploadedFile, UploadedFiles, StreamableFile } from '@nestjs/common'
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
@@ -235,13 +235,11 @@ class ApiController {
     const [sceneList, tokens, chat, members, objects, folders, characters, characterFolders] = await Promise.all([
       this.db.pool.query('SELECT * FROM tabletop_scenes WHERE campaign_id=$1 AND ($2::boolean OR id=$3) ORDER BY created_at,id', [id, access.master, access.scene.id]),
       this.db.pool.query(`SELECT t.id,t.character_id,t.owner_id,t.name,t.color,t.x,t.y,t.width,t.height,t.rotation,t.layer,c.token_file,t.settings,
-        CASE WHEN jsonb_path_exists(t.settings,'$.bars[*] ? (exists(@.valueFieldId) || exists(@.maxFieldId))')
-          THEN c.sheet END AS bar_sheet,
-        CASE WHEN $3::boolean OR t.owner_id=$4 OR t.settings->'privateDefense'='false'::jsonb THEN t.defense END AS defense,
-        CASE WHEN $3::boolean OR (t.owner_id=$4 AND t.layer='geral') THEN t.observation END AS observation
+        CASE WHEN t.settings ?| array['defenseFieldId','observationFieldId'] OR jsonb_path_exists(t.settings,'$.bars[*] ? (exists(@.valueFieldId) || exists(@.maxFieldId))')
+          THEN c.sheet END AS linked_sheet, t.defense, t.observation
         FROM tabletop_tokens t JOIN tabletop_characters c ON c.id=t.character_id AND c.campaign_id=t.campaign_id
         WHERE t.campaign_id=$1 AND t.scene_id=$2 AND ($3::boolean OR t.layer<>'mestre')
-        ORDER BY t.created_at,t.id`, [id,access.scene.id,access.master,access.user.id]),
+        ORDER BY t.created_at,t.id`, [id,access.scene.id,access.master]),
       cursor === null ? this.chatPage(id) : this.db.pool.query(`
         SELECT m.id::text,m.content,m.roll,m.created_at,u.name AS author,u.id AS user_id
         FROM tabletop_messages m JOIN users u ON u.id=m.user_id
@@ -256,12 +254,17 @@ class ApiController {
         AND ($2::boolean OR EXISTS(SELECT 1 FROM tabletop_characters c WHERE c.folder_id=f.id
         AND (c.owner_id=$3 OR $3=ANY(c.visible_to)))) ORDER BY lower(f.name),f.id`,[id,access.master,access.user.id]),
     ])
-    const visibleTokens = tokens.rows.map(({ token_file, bar_sheet, settings, ...token }) => {
-      const bars = resolvedBars(settings.bars ?? [], bar_sheet)
+    const visibleTokens = tokens.rows.map(({ token_file, linked_sheet, settings, defense, observation, ...token }) => {
+      const resolve = tokenFieldResolver(linked_sheet)
+      const bars = resolvedBars(settings.bars ?? [], resolve)
+      const privileged = access.master || token.owner_id === access.user.id
+      const { defenseFieldId, observationFieldId, ...publicSettings } = settings
       const editable = access.master || (token.owner_id === access.user.id && token.layer === 'geral')
       return {
         ...token,
-        settings: editable ? settings : { ...settings, bars },
+        defense: privileged || settings.privateDefense === false ? resolve(defenseFieldId, defense) : null,
+        observation: privileged ? resolve(observationFieldId, observation) : null,
+        settings: editable ? settings : { ...publicSettings, bars },
         display_bars: bars,
         token_url: token_file ? `/api/campaigns/${id}/tabletop/characters/${token.character_id}/images/token/${token_file}` : null,
       }

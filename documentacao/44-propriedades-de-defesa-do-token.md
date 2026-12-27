@@ -55,3 +55,7 @@ O escudo mostra a classe de armadura no canto inferior direito. Zero é um valor
 Passaram o build da API e da web, `pnpm --filter @vtt/web typecheck`, os 30 testes de `pnpm --filter @vtt/web test` e as suítes de personagens e da mesa no Chromium. A integração verificou acesso do dono e do mestre, sigilo para leitores da ficha, CA pública igual a zero e rejeição de privacidade enviada como texto. O Chromium criou o personagem com CA 14 na ficha e confirmou o valor no editor da presença. No primeiro teste o escudo cobriu um ponto transparente do PNG em zoom distante. Ajustamos sua escala e posição e repetimos a suíte com sucesso.
 
 O escudo foi ampliado em 15% e movido para a direita. A checagem de tipos e o teste focado no Chromium passaram. O teste procura o contorno dourado no canto inferior direito e confere a transparência do PNG e a cor do nome.
+
+## Observação e vínculos da ficha
+
+O olho fica à esquerda do escudo e mostra a Observação ao mestre e ao dono. Nos dois editores, selecione um campo da ficha em Defesa (CA) ou Observação. O vínculo guarda o identificador do campo, permitindo alterar seu rótulo. A mesa lê o valor ao consultar a ficha. Um campo removido, vazio ou sem inteiro válido oculta o marcador. Para desvincular, escolha **Valor manual**.

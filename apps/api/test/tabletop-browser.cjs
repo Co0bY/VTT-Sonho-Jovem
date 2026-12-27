@@ -197,6 +197,11 @@ async function main() {
   await page.locator('.token-properties').getByRole('button',{name:'Salvar',exact:true}).click()
   await tokenDialog.waitFor({state:'hidden'})
   assert.deepEqual((await snapshot()).tokens.map(({defense,observation})=>[defense,observation]),[[16,13]])
+  const eyeShot=await page.screenshot({clip:{
+    x:Math.round(testOrigin.x+1664*testScale)-28,y:Math.round(testOrigin.y+1120*testScale),
+    width:26,height:Math.ceil(32*testScale)+7,
+  },animations:'disabled'})
+  assert.ok(await screenshotHasColor(page,eyeShot,[140,222,234],26),'Olho de Observação à esquerda do escudo')
   const configuredToken = (await snapshot()).tokens[0]
   assert.deepEqual(configuredToken.settings.bars[0],{value:30,max:40})
   assert.deepEqual(configuredToken.settings.bars[3],{value:null,max:null,valueFieldId:currentField.id,maxFieldId:maxField.id})
@@ -207,8 +212,13 @@ async function main() {
   const linkedMax = page.getByLabel('Máximo vinculado da barra 4',{exact:true})
   assert.equal(await linkedCurrent.inputValue(),'15')
   assert.equal(await linkedMax.inputValue(),'25')
+  await chooseOption(page.getByLabel('Vínculo de Defesa (CA)',{exact:true}), currentField.id)
+  await chooseOption(page.getByLabel('Vínculo de Observação',{exact:true}), maxField.id)
+  assert.equal(await defense.inputValue(),'15')
+  assert.equal(await observation.inputValue(),'25')
   await linkedCurrent.fill('19')
-  await linkedMax.fill('36')
+  await observation.fill('36')
+  assert.equal(await linkedMax.inputValue(),'36')
   await page.getByRole('checkbox',{name:'Salvar estado para novos mapas',exact:true}).check()
   await page.locator('.token-properties').getByRole('button',{name:'Salvar',exact:true}).click()
   await tokenDialog.waitFor({state:'hidden'})
@@ -219,15 +229,21 @@ async function main() {
   assert.equal(savedFields.find(field=>field.id===maxField.id).value,'36')
   assert.equal(savedCharacter.token_state.settings.vision.dark,3)
   assert.equal(savedCharacter.token_state.settings.bars[3].valueFieldId,currentField.id)
-  await db.query('UPDATE tabletop_characters SET sheet=$1 WHERE id=$2',[guardianSheet,guardian.id])
+  const linkedToken = (await snapshot()).tokens[0]
+  assert.equal(linkedToken.defense,19)
+  assert.equal(linkedToken.observation,36)
   await page.mouse.click(tokenPoint.x, tokenPoint.y, {button:'right'})
   await tokenDialog.waitFor()
-  assert.equal(await defense.inputValue(),'16')
-  assert.equal(await observation.inputValue(),'13')
+  assert.equal(await defense.inputValue(),'19')
+  assert.equal(await observation.inputValue(),'36')
   await defense.fill('99')
   await page.locator('.token-properties').getByRole('button',{name:'Cancelar',exact:true}).click()
   await tokenDialog.waitFor({state:'hidden'})
-  assert.equal((await snapshot()).tokens[0].defense,16)
+  assert.equal((await snapshot()).tokens[0].defense,19)
+  await db.query('UPDATE tabletop_characters SET sheet=$1 WHERE id=$2',[guardianSheet,guardian.id])
+  const refreshedToken = (await snapshot()).tokens[0]
+  assert.equal(refreshedToken.defense,15)
+  assert.equal(refreshedToken.observation,25)
 
   async function resizeMapToken(width,height,free=false){
     await page.waitForFunction(()=>!document.querySelector('.table-status')?.textContent.includes('Salvando'))
