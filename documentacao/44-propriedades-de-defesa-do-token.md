@@ -83,7 +83,7 @@ O mestre pode ativar a névoa por cenário. A memória pertence ao jogador e ao 
 
 ### Decisões e limites
 
-A função compartilhada em `apps/api/src/token-vision.ts` calcula os setores de visão e luz. A API filtra tokens pelo centro antes de montar a resposta. O fundo continua sendo carregado pelo navegador, portanto a cobertura visual não protege o arquivo do mapa contra acesso direto. Use a camada Mestre para conteúdo secreto. Paredes não bloqueiam a visão nesta etapa.
+A função compartilhada em `apps/api/src/token-vision.ts` calcula os setores de visão e luz. A API filtra tokens pelo centro antes de montar a resposta. O fundo continua sendo carregado pelo navegador, portanto a cobertura visual não protege o arquivo do mapa contra acesso direto. Use a camada Mestre para conteúdo secreto. Paredes e portas opacas interrompem a visão e a luz. Consulte [Paredes, portas e janelas](45-paredes-portas-e-janelas.md).
 
 A tabela `tabletop_exploration` usa uma máscara por jogador e cenário. Cada bit indica se uma pequena região já foi observada. O maior lado tem até 1024 amostras. O histórico considera posições recebidas nas consultas da mesa, sem interpolar trajetos. A mudança das dimensões do mapa reinicia a máscara na próxima consulta. A visão atual é desenhada com arcos, sem a limitação de resolução da memória.
 

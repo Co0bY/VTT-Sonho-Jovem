@@ -27,3 +27,10 @@ Ative **Névoa de batalha** no cenário para restringir o mapa dos jogadores. O 
 - `barrier-geometry.ts` calcula a distância entre o token e os segmentos, o giro e as interseções. A colisão verifica o caminho inteiro e usa metade do menor lado do token como raio. Isso evita saltar uma parede arrastando até um ponto distante. A edição de mapa pelo mestre continua independente do movimento na camada Geral.
 - `token-vision.ts` verifica a linha de visão na API. No navegador, `wall-vision.ts` lança raios para as extremidades das paredes e calcula o primeiro encontro de cada raio. O polígono resultante recorta as áreas iluminadas e visíveis. O código geométrico é compartilhado entre API e web.
 - O cenário envia a geometria ao navegador para renderização e prévia da colisão. A névoa é visual e não protege o arquivo do mapa nem a geometria contra inspeção. Use a camada Mestre para itens secretos.
+
+## Validações
+
+- `pnpm --filter @vtt/web test` passou com 35 testes. Os novos casos cobrem os dois tipos de porta, janela aberta e fechada, raio do token junto aos cantos, interação e luz barrada.
+- Os builds da API e da web e `pnpm --filter @vtt/web typecheck` passaram. O TypeScript da API reescreve a extensão dos imports compartilhados na compilação, mantendo compatibilidade com os testes que carregam os fontes diretamente.
+- A integração de cenários passou. Verificou autorização, tentativa de atravessar uma parede com um movimento longo, interação distante ou sem permissão, clique repetido, passagem após abrir e redução indevida do mapa.
+- A suíte completa da mesa passou no Chromium. O mestre desenhou e editou estruturas. O jogador acionou a porta, viu a área antes preta ficar nítida e depois escurecida, abriu a janela e atravessou o vão. Uma execução anterior excedeu o tempo de espera ao editar outro cenário. A repetição integral passou. Uma verificação adicional no Chromium conferiu lápis, elipse e triângulo.
