@@ -140,12 +140,11 @@ async function main() {
   await page.waitForFunction(()=>!document.querySelector('.table-status')?.textContent.includes('Salvando'))
   const transparentPixel=await page.screenshot({clip:{...transparentPoint,width:1,height:1},animations:'disabled'})
   assert.ok(transparentPixel.equals(backgroundPixel),'Transparent PNG area must reveal the map rather than an identification-colored background')
-  const shieldShot=await page.screenshot({clip:{
-    x:Math.round(testOrigin.x+1664*testScale),y:Math.round(testOrigin.y+1120*testScale),
-    width:24,height:Math.ceil(32*testScale)+7,
-  },animations:'disabled'})
-  assert.ok(await screenshotHasColor(page,shieldShot,[243,207,137],24),'Escudo da CA no canto inferior direito')
-  const labelShot=await page.screenshot({clip:{x:Math.round(testOrigin.x+1632*testScale)-55,y:Math.round(testOrigin.y+(1120+32)*testScale)+8,width:110,height:25},animations:'disabled'})
+  const centerX=Math.round(testOrigin.x+1632*testScale)
+  const tokenBottom=Math.round(testOrigin.y+1152*testScale)
+  const shieldShot=await page.screenshot({clip:{x:centerX-12,y:tokenBottom+3,width:24,height:24},animations:'disabled'})
+  assert.ok(await screenshotHasColor(page,shieldShot,[243,207,137],24),'CA abaixo do token pequeno')
+  const labelShot=await page.screenshot({clip:{x:centerX-55,y:tokenBottom+28,width:110,height:25},animations:'disabled'})
   const usesIdentificationColor=await screenshotHasColor(page,labelShot,[164,122,226],16)
   assert.equal(usesIdentificationColor,true,'The token label must use the character identification color')
   const guardianSheet = (await db.query('SELECT sheet FROM tabletop_characters WHERE id=$1',[guardian.id])).rows[0].sheet
@@ -197,11 +196,11 @@ async function main() {
   await page.locator('.token-properties').getByRole('button',{name:'Salvar',exact:true}).click()
   await tokenDialog.waitFor({state:'hidden'})
   assert.deepEqual((await snapshot()).tokens.map(({defense,observation})=>[defense,observation]),[[16,13]])
-  const eyeShot=await page.screenshot({clip:{
-    x:Math.round(testOrigin.x+1664*testScale)-28,y:Math.round(testOrigin.y+1120*testScale),
-    width:26,height:Math.ceil(32*testScale)+7,
-  },animations:'disabled'})
-  assert.ok(await screenshotHasColor(page,eyeShot,[140,222,234],26),'Olho de Observação à esquerda do escudo')
+  const statClip={x:centerX-22,y:tokenBottom+3,width:22,height:24}
+  const eyeShot=await page.screenshot({clip:statClip,animations:'disabled'})
+  const caShot=await page.screenshot({clip:{...statClip,x:centerX},animations:'disabled'})
+  assert.ok(await screenshotHasColor(page,eyeShot,[140,222,234],26),'Olho abaixo do token à esquerda')
+  assert.ok(await screenshotHasColor(page,caShot,[243,207,137],26),'Escudo abaixo do token à direita')
   const configuredToken = (await snapshot()).tokens[0]
   assert.deepEqual(configuredToken.settings.bars[0],{value:30,max:40})
   assert.deepEqual(configuredToken.settings.bars[3],{value:null,max:null,valueFieldId:currentField.id,maxFieldId:maxField.id})

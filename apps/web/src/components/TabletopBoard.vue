@@ -50,16 +50,17 @@ function drawSector(graphics: Graphics, area: Sector, color: number, alpha: numb
   graphics.fill({ color, alpha })
 }
 
-function drawTokenMarkers(item: Container, token: Token, top: number, width: number) {
-  const size = 1.15 * Math.min(1, Math.max(0.65, width * camera.scale / 48))
-  const right = width / 2 + 9 / camera.scale
-  const bottom = top - 8 * size / camera.scale
+function drawTokenStats(item: Container, token: Token, top: number, width: number) {
+  if (token.defense == null && token.observation == null) return 8
+  const pixels = Math.min(width, top * 2) * camera.scale
+  const compact = pixels < 56
+  const size = Math.min(1, Math.max(0.62, pixels / 76))
+  const stats = new Container()
+  stats.scale.set(size / camera.scale)
   let shieldHalf = 13
   if (token.defense != null) {
     const shield = new Container()
     shield.label = `CA ${token.defense}`
-    shield.scale.set(size / camera.scale)
-    shield.position.set(right, bottom)
     const value = new Text({ text: String(token.defense), style: {
       fontFamily: 'Arial', fontWeight: 'bold', fontSize: 13, fill: 0xffffff,
     } })
@@ -74,7 +75,7 @@ function drawTokenMarkers(item: Container, token: Token, top: number, width: num
     value.anchor.set(.5)
     value.y = 3
     shield.addChild(outline, title, value)
-    item.addChild(shield)
+    stats.addChild(shield)
   }
   if (token.observation != null) {
     const eye = new Container()
@@ -83,8 +84,7 @@ function drawTokenMarkers(item: Container, token: Token, top: number, width: num
       fontFamily: 'Arial', fontWeight: 'bold', fontSize: 13, fill: 0xffffff,
     } })
     const half = Math.max(14, value.width / 2 + 4)
-    eye.scale.set(size / camera.scale)
-    eye.position.set(right - (shieldHalf + half + 4) * size / camera.scale, bottom)
+    if (token.defense != null) eye.x = -(shieldHalf + half + 4)
     const badge = new Graphics().roundRect(-half, -15, half * 2, 29, 10)
       .fill(0x20243c).stroke({ color: 0x8cdeea, width: 1.5 })
     const iris = new Graphics().moveTo(-8, -7).quadraticCurveTo(0, -16, 8, -7)
@@ -93,8 +93,21 @@ function drawTokenMarkers(item: Container, token: Token, top: number, width: num
     value.anchor.set(.5)
     value.y = 5
     eye.addChild(badge, iris, value)
-    item.addChild(eye)
+    stats.addChild(eye)
   }
+  item.addChild(stats)
+  if (compact) {
+    // Centraliza os marcadores abaixo da imagem e reserva a próxima linha para o nome.
+    const bounds = stats.getLocalBounds()
+    stats.pivot.set(bounds.x + bounds.width / 2, bounds.y)
+    stats.y = top + 5 / camera.scale
+    return 8 + Math.ceil(bounds.height * size)
+  }
+  stats.position.set(width / 2 + 9 / camera.scale, top - 8 * size / camera.scale)
+  return 8
+}
+
+function drawTokenMarkers(item: Container, token: Token, top: number, width: number) {
   const settings = token.settings
   const bars = token.display_bars ?? settings?.bars ?? []
   if (!bars.some(bar => bar.value !== null && bar.max !== null) && !settings?.conditions?.length) return
@@ -193,7 +206,8 @@ function paint() {
     const top = (Math.abs(Math.sin(angle)) * rect.width + Math.abs(Math.cos(angle)) * rect.height) / 2
     label.anchor.set(.5, 0)
     label.scale.set(1 / camera.scale)
-    label.y = top + 8 / camera.scale
+    const nameOffset = drawTokenStats(item, token, top, rect.width)
+    label.y = top + nameOffset / camera.scale
     item.addChild(label)
     drawTokenMarkers(item, token, top, rect.width)
     item.alpha = layer === 'mestre' && props.layer !== 'mestre' ? .5 : 1

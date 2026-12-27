@@ -63,3 +63,7 @@ O olho fica à esquerda do escudo e mostra a Observação ao mestre e ao dono. N
 Ao salvar a ficha, mudanças na Observação e nos vínculos também chegam às presenças existentes. No editor do mapa, editar um valor vinculado grava o campo da ficha se ele permitir escrita. Na aba integrada, edite o valor na própria ficha. A privacidade dos marcadores não muda as permissões do campo original de uma ficha compartilhada.
 
 Passaram os builds, a tipagem, os 30 testes unitários, a integração de personagens e a suíte da mesa no Chromium. A integração conferiu zero, remoção dos vínculos e ocultação dos identificadores para leitores. O Chromium conferiu o contorno do olho e a atualização nos dois sentidos. Nos testes corrigimos um parâmetro SQL excedente e a prévia de controles ligados ao mesmo campo. A leitura direta do rascunho permite que o Vue acompanhe a primeira edição.
+
+## Indicadores com zoom distante
+
+Em `TabletopBoard.vue`, o tamanho projetado em pixels determina a posição. Abaixo de 56 px, o olho e o escudo ficam centralizados entre a imagem e o nome. Se houver apenas um, ele fica no centro. O tamanho mínimo dos ícones caiu cerca de 17%. A altura reservada para o nome é arredondada para cima para evitar perda de nitidez por deslocamento fracionário. Em tokens maiores os ícones continuam no canto inferior direito.
