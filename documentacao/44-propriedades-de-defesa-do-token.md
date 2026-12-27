@@ -49,3 +49,7 @@ No Chromium, a edição direta no token mudou a barra de 15/25 para 19/36, persi
 Na edição do personagem, a aba **Propriedades do token** usa o mesmo editor do mapa. A ficha guarda o padrão para novas presenças. Alterar a CA ou sua privacidade pela ficha também atualiza esses dois dados nas presenças existentes. Os demais ajustes locais, como barras e condições, ficam preservados.
 
 O escudo mostra a classe de armadura no canto inferior esquerdo. Zero é um valor válido e o campo vazio remove o escudo. **Visível somente ao mestre** inclui o dono do token. A opção começa marcada para preservar a privacidade dos dados antigos. A API omite o padrão da ficha para leitores e devolve CA nula quando o jogador não tem acesso.
+
+### Validação da CA
+
+Passaram o build da API e da web, `pnpm --filter @vtt/web typecheck`, os 30 testes de `pnpm --filter @vtt/web test` e as suítes de personagens e da mesa no Chromium. A integração verificou acesso do dono e do mestre, sigilo para leitores da ficha, CA pública igual a zero e rejeição de privacidade enviada como texto. O Chromium criou o personagem com CA 14 na ficha e confirmou o valor no editor da presença. No primeiro teste o escudo cobriu um ponto transparente do PNG em zoom distante. Ajustamos sua escala e posição e repetimos a suíte com sucesso.

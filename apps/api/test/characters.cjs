@@ -364,6 +364,7 @@ async function main(){
  assert.equal(legacy.character_id,legacy.id)
  const legacyProperties=`${base}/tokens/${legacy.id}/properties`
  assert.deepEqual(await request(legacyProperties,201,{defense:0,observation:9},1),{defense:0,observation:9})
+ assert.equal((await request(base,200,undefined,1)).tokens.find(t=>t.id===legacy.id).defense,0,'O dono vê a CA privada')
  assert.deepEqual(await request(legacyProperties,201,{defense:null,observation:9},1),{defense:null,observation:9})
  const playerPresence=(await request(base,200,undefined,1)).tokens.find(token=>token.id===legacy.id)
  assert.equal(playerPresence.defense,null)
@@ -388,6 +389,9 @@ async function main(){
   conditions:[],image:{opacity:100,mirrored:false},vision:{enabled:true,bright:12,dim:6,dark:3,angle:120},
   light:{bright:2,dim:4,angle:360},
  }
+ const invalidProfile=form('CA inválida')
+ invalidProfile.append('token_state',JSON.stringify({defense:12,observation:null,settings:{...profileSettings,privateDefense:'false'}}))
+ await request(`${base}/characters/${privateCharacter.id}/settings`,400,invalidProfile)
  const audience=form('Personagem com acesso')
  audience.append('token_state', JSON.stringify({defense:17,observation:12,settings:{...profileSettings,privateDefense:true}}))
  audience.append('visible_to',JSON.stringify([player]))
