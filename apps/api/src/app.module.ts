@@ -5,7 +5,7 @@ import { Query, Body, Controller, Get, Post, Param, Req, Res, Injectable, Module
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { Database } from './database'
-import { Scenes } from './scenes'
+import { ambientLight, Scenes } from './scenes'
 import { Storage, MAX_IMAGE_BYTES } from './storage'
 import { sceneSize, sceneError } from './scene-dimensions'
 import { layer, bounds, normalizeRotation } from './layers'
@@ -289,13 +289,14 @@ class ApiController {
     const access = await this.tableAccess(id,req)
     if (!access.master) throw new ForbiddenException('Somente o mestre pode criar cenários.')
     const name = field(body,'name',1,100)
+    const light = ambientLight((body as Record<string,unknown>).ambient_light)
     const fog = (body as Record<string,unknown>).battle_fog
     if (fog !== undefined && typeof fog !== 'boolean') throw new BadRequestException('Névoa de batalha inválida.')
     const size=sceneSize(body as Record<string,unknown>,{width:3200,height:2200})
     const folder=await this.scenes.folderId(id,(body as Record<string,unknown>)?.folder_id)
     const cell=integer((body as Record<string,unknown>)?.cell_size??64,32,128,'Tamanho do grid')
     try {
-      const result = await this.db.pool.query('INSERT INTO tabletop_scenes(id,campaign_id,name,width,height,cell_size,folder_id,battle_fog) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',[randomUUID(),id,name,size.width,size.height,cell,folder,fog ?? false])
+      const result = await this.db.pool.query('INSERT INTO tabletop_scenes(id,campaign_id,name,width,height,cell_size,folder_id,battle_fog,ambient_light) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',[randomUUID(),id,name,size.width,size.height,cell,folder,fog ?? false,light ?? 'bright'])
       return this.scenes.present(result.rows[0])
     } catch(error) { if((error as {code?:string}).code==='23505') throw new ConflictException('Já existe um cenário com esse nome nesta mesa.');sceneError(error) }
   }

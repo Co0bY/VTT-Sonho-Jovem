@@ -48,6 +48,8 @@ export function drawTokenFog(canvas: HTMLCanvasElement, scene: Scene, camera: Ca
     context.fill()
   }
 
+  if (visibility.ambient === 'bright') bright.fillRect(0, 0, width, height)
+  if (visibility.ambient === 'dim') dim.fillRect(0, 0, width, height)
   visibility.brightLights.forEach(light => fill(bright, light))
   visibility.dimLights.forEach(light => fill(dim, light))
   dim.globalCompositeOperation = 'destination-out'
@@ -67,7 +69,15 @@ export function drawTokenFog(canvas: HTMLCanvasElement, scene: Scene, camera: Ca
   }
   for (const view of visibility.sight) {
     fill(visible, view.origin)
-    fill(visible, view.dark)
+    if (visibility.ambient === 'dark' && view.dark.radius > 0) {
+      cut.globalCompositeOperation = 'source-over'
+      cut.clearRect(0, 0, width, height)
+      fill(cut, view.dark)
+      cut.globalCompositeOperation = 'destination-out'
+      cut.drawImage(buffers[0]!, 0, 0)
+      cut.drawImage(buffers[1]!, 0, 0)
+      visible.drawImage(buffers[2]!, 0, 0)
+    }
     for (const [zone, buffer] of [[view.bright, buffers[0]!], [view.dim, buffers[1]!]] as const) {
       cut.globalCompositeOperation = 'source-over'
       cut.clearRect(0, 0, width, height)

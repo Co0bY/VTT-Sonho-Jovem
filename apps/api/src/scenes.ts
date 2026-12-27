@@ -1,10 +1,15 @@
 import { BadRequestException, Injectable, NotFoundException, ConflictException } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
+import type { AmbientLight } from './token-vision'
 import { Database } from './database'
 import { integer } from './tabletop-rules'
 import { sceneSize, sceneError } from './scene-dimensions'
 export const UNITS = ['mm','cm','m','km','in','ft','yd','mi']
-export type SceneRow = { battle_fog:boolean; folder_id:string|null; width:number;height:number;id: string; campaign_id: string; name: string; cell_size: number; grid_type:'square'|'hex'|'none'; grid_visible: boolean; grid_color:string; grid_opacity:number; snap: boolean; distance_per_cell: number; distance_unit: string; background_file: string | null; background_transform: {x:number;y:number;width:number;height:number;rotation?:number} | null }
+export function ambientLight(value: unknown): AmbientLight | undefined {
+  if (value === undefined || value === 'bright' || value === 'dim' || value === 'dark') return value
+  throw new BadRequestException('Escolha luz plena, luz baixa ou escuridão.')
+}
+export type SceneRow = { ambient_light:AmbientLight; battle_fog:boolean; folder_id:string|null; width:number;height:number;id: string; campaign_id: string; name: string; cell_size: number; grid_type:'square'|'hex'|'none'; grid_visible: boolean; grid_color:string; grid_opacity:number; snap: boolean; distance_per_cell: number; distance_unit: string; background_file: string | null; background_transform: {x:number;y:number;width:number;height:number;rotation?:number} | null }
 @Injectable()
 export class Scenes {
   constructor(private readonly db: Database) {}
@@ -29,7 +34,7 @@ export class Scenes {
     return rows[0]
   }
   present(scene: SceneRow) {
-    return { id: scene.id, battle_fog:scene.battle_fog, folder_id:scene.folder_id, name: scene.name, cell_size: scene.cell_size, grid_type:scene.grid_type, grid_visible: scene.grid_type!=='none', grid_color:scene.grid_color, grid_opacity:scene.grid_opacity, snap: scene.snap, distance_per_cell: scene.distance_per_cell, distance_unit: scene.distance_unit, width: scene.width, height: scene.height, columns: Math.ceil(scene.width/scene.cell_size), rows:Math.ceil(scene.height/scene.cell_size),
+    return { id: scene.id, ambient_light:scene.ambient_light, battle_fog:scene.battle_fog, folder_id:scene.folder_id, name: scene.name, cell_size: scene.cell_size, grid_type:scene.grid_type, grid_visible: scene.grid_type!=='none', grid_color:scene.grid_color, grid_opacity:scene.grid_opacity, snap: scene.snap, distance_per_cell: scene.distance_per_cell, distance_unit: scene.distance_unit, width: scene.width, height: scene.height, columns: Math.ceil(scene.width/scene.cell_size), rows:Math.ceil(scene.height/scene.cell_size),
       background_transform: scene.background_transform, background_url: scene.background_file ? `/api/campaigns/${scene.campaign_id}/tabletop/scenes/${scene.id}/background/${scene.background_file}` : null }
   }
   async folderId(campaign:string,value:unknown):Promise<string|null>{
@@ -58,7 +63,7 @@ export class Scenes {
     if (typeof distance !== 'number' || !Number.isFinite(distance) || distance<=0 || distance>1e9) throw new BadRequestException('A distância por quadrado deve ser maior que zero e no máximo 1 bilhão.')
     if (typeof unit !== 'string' || !UNITS.includes(unit)) throw new BadRequestException('Unidade de distância inválida.')
     if ((body.grid_visible!==undefined&&typeof body.grid_visible!=='boolean') || typeof body?.snap !== 'boolean') throw new BadRequestException('Configuração de grid inválida.')
-    try { await this.db.pool.query('UPDATE tabletop_scenes SET name=$1,cell_size=$2,grid_visible=$3,snap=$4,distance_per_cell=$5,distance_unit=$6,width=$9,height=$10,grid_color=$11,grid_opacity=$12,grid_type=$13,folder_id=$14,battle_fog=COALESCE($15,battle_fog) WHERE id=$7 AND campaign_id=$8', [name.trim(),cell,gridType!=='none',body.snap,distance,unit,sceneId,campaign,size.width,size.height,color.toLowerCase(),opacity,gridType,folder,body.battle_fog]) } catch(error) { if((error as {code?:string}).code==='23505') throw new ConflictException('Já existe um cenário com esse nome nesta mesa.');sceneError(error) }
+    try { await this.db.pool.query('UPDATE tabletop_scenes SET name=$1,cell_size=$2,grid_visible=$3,snap=$4,distance_per_cell=$5,distance_unit=$6,width=$9,height=$10,grid_color=$11,grid_opacity=$12,grid_type=$13,folder_id=$14,battle_fog=COALESCE($15,battle_fog),ambient_light=COALESCE($16,ambient_light) WHERE id=$7 AND campaign_id=$8', [name.trim(),cell,gridType!=='none',body.snap,distance,unit,sceneId,campaign,size.width,size.height,color.toLowerCase(),opacity,gridType,folder,body.battle_fog,ambientLight(body.ambient_light)]) } catch(error) { if((error as {code?:string}).code==='23505') throw new ConflictException('Já existe um cenário com esse nome nesta mesa.');sceneError(error) }
     return { ok: true }
   }
 }

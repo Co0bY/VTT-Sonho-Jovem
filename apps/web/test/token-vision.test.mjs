@@ -37,3 +37,20 @@ test('névoa sem visão, sem névoa e prévia individual do mestre', () => {
   assert.equal(tokenPointVisible(origin, view), true)
   assert.equal(tokenPointVisible(point, view), false)
 })
+
+test('a luz ambiente escolhe um único alcance e fontes locais podem elevar o nível', () => {
+  const viewer = { ...origin, id: 'a', settings: { vision: { enabled: true, bright: 12, dim: 6, dark: 3, angle: 360 } } }
+  const visible = (ambient_light, offset, lights = []) => tokenPointVisible({ x: 400 + offset, y: 400 },
+    tokenVisibility([viewer, ...lights], { ...scene, ambient_light }, 'player', false))
+  assert.ok(visible('bright', 230))
+  assert.ok(!visible('dim', 230))
+  assert.ok(visible('dim', 110))
+  assert.ok(!visible('dark', 110))
+  assert.ok(visible('dark', 60))
+  const torch = { ...origin, owner_id: 'other', x: 600, settings: { light: { bright: 2, dim: 6, angle: 360 } } }
+  assert.ok(visible('dark', 110, [torch]))
+  assert.ok(visible('dim', 200, [torch]))
+  viewer.settings.vision.dark = 20
+  assert.ok(!visible('dim', 160))
+  assert.ok(!visible('dark', 160, [{ ...torch, x: 660 }]))
+})

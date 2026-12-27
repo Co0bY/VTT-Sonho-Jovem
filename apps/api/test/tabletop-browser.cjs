@@ -339,6 +339,17 @@ async function main() {
     await page.getByRole('button',{name:'Cenários',exact:true}).click()
     await page.getByRole('button',{name:'Editar Cenário principal',exact:true}).click()
     await page.getByLabel('Névoa de batalha',{exact:true}).setChecked(enabled)
+    const lighting = page.getByRole('group',{name:'Iluminação ambiente'})
+    if (enabled) {
+      assert.ok(await lighting.getByRole('radio',{name:'Luz plena'}).isChecked())
+      await lighting.getByText(/Todos os tokens com visão/).waitFor()
+      await lighting.getByRole('radio',{name:'Luz baixa'}).check()
+      await lighting.getByText(/Sob luz fraca/).waitFor()
+      await lighting.getByRole('radio',{name:'Escuridão'}).check()
+      await lighting.getByText(/Sem iluminação/).waitFor()
+    } else {
+      assert.ok(await lighting.getByRole('radio',{name:'Escuridão'}).isChecked())
+    }
     await page.getByRole('button',{name:'Salvar cenário',exact:true}).click()
     await until(async()=> (await snapshot()).scene.battle_fog===enabled)
     await page.getByRole('button',{name:'Chat',exact:true}).click()

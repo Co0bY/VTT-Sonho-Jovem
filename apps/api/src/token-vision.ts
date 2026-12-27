@@ -1,5 +1,6 @@
 type Point = { x: number; y: number }
-type Scene = { width: number; height: number; cell_size: number; distance_per_cell: number; battle_fog?: boolean }
+export type AmbientLight = 'bright' | 'dim' | 'dark'
+type Scene = { ambient_light?: AmbientLight; width: number; height: number; cell_size: number; distance_per_cell: number; battle_fog?: boolean }
 type Token = Point & {
   id: string; owner_id: string; layer: string; rotation: number
   settings?: {
@@ -9,6 +10,7 @@ type Token = Point & {
 }
 export type Sector = Point & { radius: number; angle: number; direction: number }
 export type TokenVisibility = {
+  ambient: AmbientLight
   restricted: boolean
   brightLights: Sector[]
   dimLights: Sector[]
@@ -44,7 +46,7 @@ export function tokenVisibility(tokens: Token[], scene: Scene, userId: string, m
       })
     }
   }
-  return { restricted: !!scene.battle_fog && !master, brightLights, dimLights, sight }
+  return { ambient: scene.ambient_light ?? 'dark', restricted: !!scene.battle_fog && !master, brightLights, dimLights, sight }
 }
 
 export function containsSector(sector: Sector, point: Point) {
@@ -57,7 +59,7 @@ export function containsSector(sector: Sector, point: Point) {
 
 export function tokenPointVisible(point: Point, visibility: TokenVisibility) {
   if (!visibility.restricted) return true
-  const lighting = visibility.brightLights.some(light => containsSector(light, point)) ? 'bright'
-    : visibility.dimLights.some(light => containsSector(light, point)) ? 'dim' : 'dark'
-  return visibility.sight.some(view => containsSector(view.origin, point) || containsSector(view.dark, point) || containsSector(view[lighting], point))
+  const lighting = visibility.ambient === 'bright' || visibility.brightLights.some(light => containsSector(light, point)) ? 'bright'
+    : visibility.ambient === 'dim' || visibility.dimLights.some(light => containsSector(light, point)) ? 'dim' : 'dark'
+  return visibility.sight.some(view => containsSector(view.origin, point) || containsSector(view[lighting], point))
 }

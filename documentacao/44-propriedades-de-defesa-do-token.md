@@ -77,7 +77,7 @@ O mestre pode ativar a névoa por cenário. A memória pertence ao jogador e ao 
 ### Como usar
 
 1. Em **Cenários**, crie ou edite o cenário, marque **Névoa de batalha** e salve. Ela começa desligada para cenários antigos e novos.
-2. Coloque um token na camada Geral e atribua o controle ao jogador. Em **Visão e luz**, marque **Possui visão** e configure alcances e ângulo. Sem fontes de luz, use o alcance **Na escuridão**. O token sempre revela meio quadrado de raio na origem.
+2. Coloque um token na camada Geral e atribua o controle ao jogador. Em **Visão e luz**, marque **Possui visão** e configure alcances e ângulo. No modo **Escuridão**, áreas sem fontes de luz usam o alcance **Na escuridão**. O token sempre revela meio quadrado de raio na origem.
 3. Selecione o token como mestre. **Destacar visão** liga ou desliga o contorno verde-água da área efetiva. A prévia acompanha a rotação e o arraste. Ela não grava exploração para os jogadores.
 4. Entre como jogador. A região desconhecida fica preta, a explorada recebe preto com 58% de opacidade e a visão atual fica livre. O mestre recebe apenas 20% de sombra. Desligar a névoa preserva o histórico.
 
@@ -90,3 +90,17 @@ A tabela `tabletop_exploration` usa uma máscara por jogador e cenário. Cada bi
 ### Validações da névoa
 
 Passaram os builds da API e da web, a tipagem e os 31 testes unitários. A integração de cenários (`pnpm --filter @vtt/api test:scenes`) confirmou permissões, mapa sem exploradores, remoção de tokens fora de alcance e preservação do histórico após remover o explorador. A suíte completa do Chromium (`pnpm --filter @vtt/api test:browser`) usou duas sessões, verificou o contorno por pixels, desligou o destaque, ativou a névoa pelo editor e mediu as três opacidades do jogador e a sombra do mestre. Após mover o token, recarregou a página e confirmou a memória. O teste passou a interceptar apenas a rota HTTP da API porque o filtro antigo também capturava o módulo compartilhado de visão servido pelo Vite.
+
+## Iluminação ambiente do cenário
+
+Em **Cenários**, ao criar ou editar um mapa, selecione **Iluminação ambiente**. A explicação abaixo das três opções acompanha a seleção. Ative **Névoa de batalha** para limitar o mapa dos jogadores. Com a névoa desligada, o mestre ainda pode conferir os alcances com **Destacar visão**.
+
+| Ambiente | Alcance do token | Efeito das fontes locais |
+| --- | --- | --- |
+| Luz plena | Sob luz intensa | A luz mais fraca não reduz a iluminação. |
+| Luz baixa | Sob luz fraca | Áreas de luz intensa usam o alcance de luz plena. |
+| Escuridão | Na escuridão | Cada área iluminada usa o alcance de luz fraca ou intensa. |
+
+Por exemplo, um token com alcances de 18 m, 9 m e 3 m enxerga até 9 m em luz baixa. Uma tocha intensa a 12 m permite ver a região iluminada por ela dentro dos 18 m. O trecho de luz baixa além dos 9 m permanece fora de visão.
+
+A coluna `ambient_light` começa com escuridão para os mapas anteriores e luz plena para novos cenários. O servidor escolhe um único alcance por ponto. O Canvas usa a mesma prioridade para o contorno do mestre e a névoa. Alterar a luz preserva o histórico de exploração.

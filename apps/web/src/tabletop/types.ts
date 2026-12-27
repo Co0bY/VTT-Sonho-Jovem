@@ -1,4 +1,4 @@
-import type { TokenVisibility } from '../../../api/src/token-vision'
+import type { AmbientLight, TokenVisibility } from '../../../api/src/token-vision'
 import type { TokenBar, TokenSettings } from './token-settings'
 import type { Reduction } from './sheet-macros'
 import type { SavedSheet } from './character-sheet'
@@ -12,6 +12,7 @@ export type Token = TokenProperties & { display_bars?: Pick<TokenBar, 'value' | 
 export type CharacterFolder = {id:string;name:string}
 export type SceneFolder = {id:string;name:string}
 export type Scene = {
+  ambient_light: AmbientLight
   battle_fog: boolean
   fog?: { view: TokenVisibility; explored: { width: number; height: number; step: number; bits: string } }
  folder_id:string|null; id: string; name: string; distance_per_cell: number; distance_unit: string; background_url: string | null; background_transform: Rect | null; cell_size: number; grid_type: 'square' | 'hex' | 'none'; grid_visible: boolean; grid_color: string; grid_opacity: number; snap: boolean; width: number; height: number }
