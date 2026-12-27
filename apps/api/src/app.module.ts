@@ -237,7 +237,7 @@ class ApiController {
       this.db.pool.query(`SELECT t.id,t.character_id,t.owner_id,t.name,t.color,t.x,t.y,t.width,t.height,t.rotation,t.layer,c.token_file,t.settings,
         CASE WHEN jsonb_path_exists(t.settings,'$.bars[*] ? (exists(@.valueFieldId) || exists(@.maxFieldId))')
           THEN c.sheet END AS bar_sheet,
-        CASE WHEN $3::boolean OR (t.owner_id=$4 AND t.layer='geral') THEN t.defense END AS defense,
+        CASE WHEN $3::boolean OR t.owner_id=$4 OR t.settings->'privateDefense'='false'::jsonb THEN t.defense END AS defense,
         CASE WHEN $3::boolean OR (t.owner_id=$4 AND t.layer='geral') THEN t.observation END AS observation
         FROM tabletop_tokens t JOIN tabletop_characters c ON c.id=t.character_id AND c.campaign_id=t.campaign_id
         WHERE t.campaign_id=$1 AND t.scene_id=$2 AND ($3::boolean OR t.layer<>'mestre')

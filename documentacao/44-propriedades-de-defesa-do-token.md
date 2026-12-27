@@ -43,3 +43,9 @@ Marque **Salvar estado para novos mapas** antes de salvar as propriedades. O per
 A API grava o token e os campos vinculados na mesma transação. Quando a opção de estado é marcada, o padrão do personagem é gravado nessa transação. O teste de integração criou outro cenário e confirmou que a nova presença recebeu a barra e a visão salvas. Build e checagem de tipos passaram.
 
 No Chromium, a edição direta no token mudou a barra de 15/25 para 19/36, persistiu os dois valores na ficha e guardou os vínculos e o alcance de visão no estado do personagem. Os 30 testes unitários também passaram.
+
+## CA na ficha e no mapa
+
+Na edição do personagem, a aba **Propriedades do token** usa o mesmo editor do mapa. A ficha guarda o padrão para novas presenças. Alterar a CA ou sua privacidade pela ficha também atualiza esses dois dados nas presenças existentes. Os demais ajustes locais, como barras e condições, ficam preservados.
+
+O escudo mostra a classe de armadura no canto inferior esquerdo. Zero é um valor válido e o campo vazio remove o escudo. **Visível somente ao mestre** inclui o dono do token. A opção começa marcada para preservar a privacidade dos dados antigos. A API omite o padrão da ficha para leitores e devolve CA nula quando o jogador não tem acesso.

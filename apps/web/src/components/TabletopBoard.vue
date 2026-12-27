@@ -51,6 +51,27 @@ function drawSector(graphics: Graphics, area: Sector, color: number, alpha: numb
 }
 
 function drawTokenMarkers(item: Container, token: Token, top: number, width: number) {
+  if (token.defense != null) {
+    const shield = new Container()
+    shield.label = `CA ${token.defense}`
+    const size = Math.min(1, Math.max(0.65, width * camera.scale / 48))
+    shield.scale.set(size / camera.scale)
+    shield.position.set(-width / 2 - 4 * size / camera.scale, top - 6 * size / camera.scale)
+    const value = new Text({ text: String(token.defense), style: {
+      fontFamily: 'Arial', fontWeight: 'bold', fontSize: 13, fill: 0xffffff,
+    } })
+    const half = Math.max(13, value.width / 2 + 4)
+    const outline = new Graphics().moveTo(0, -16).lineTo(half, -12).lineTo(half, 0)
+      .quadraticCurveTo(half, 10, 0, 15).quadraticCurveTo(-half, 10, -half, 0)
+      .lineTo(-half, -12).closePath().fill(0x20243c).stroke({ color: 0xf3cf89, width: 1.5 })
+    const title = new Text({ text: 'CA', style: { fontFamily: 'Arial', fontSize: 8, fill: 0xf3cf89 } })
+    title.anchor.set(.5)
+    title.y = -8
+    value.anchor.set(.5)
+    value.y = 3
+    shield.addChild(outline, title, value)
+    item.addChild(shield)
+  }
   const settings = token.settings
   const bars = token.display_bars ?? settings?.bars ?? []
   if (!bars.some(bar => bar.value !== null && bar.max !== null) && !settings?.conditions?.length) return

@@ -383,7 +383,13 @@ async function main(){
  assert.ok(!guest.character_folders.some(f=>f.id===folder.id))
  assert.ok(!guest.characters.some(c=>c.id===privateCharacter.id))
  assert.ok(guest.tokens.some(t=>t.character_id===privateCharacter.id),'A visibilidade da ficha não esconde o token no mapa.')
+ const profileSettings={
+  bars:[{value:8,max:12}],auras:[{radius:0,shape:'circle',color:'#7444aa',opacity:35},{radius:0,shape:'circle',color:'#7444aa',opacity:35}],
+  conditions:[],image:{opacity:100,mirrored:false},vision:{enabled:true,bright:12,dim:6,dark:3,angle:120},
+  light:{bright:2,dim:4,angle:360},
+ }
  const audience=form('Personagem com acesso')
+ audience.append('token_state', JSON.stringify({defense:17,observation:12,settings:{...profileSettings,privateDefense:true}}))
  audience.append('visible_to',JSON.stringify([player]))
  await request(`${base}/characters/${privateCharacter.id}/settings`,201,audience)
  const invalidAudience=form('Personagem com acesso')
@@ -397,6 +403,16 @@ async function main(){
  const shared=guest.characters.find(c=>c.id===privateCharacter.id)
  assert.equal(shared.folder_id,folder.id)
  assert.equal(shared.notes,'')
+ assert.ok(!('token_state' in shared))
+ assert.equal(guest.tokens.find(t=>t.id===privatePresence.id).defense,null)
+ assert.equal((await request(base,200)).tokens.find(t=>t.id===privatePresence.id).defense,17)
+ const publicCA=form('Personagem com acesso')
+ publicCA.append('token_state',JSON.stringify({defense:0,observation:12,settings:{...profileSettings,privateDefense:false}}))
+ await request(`${base}/characters/${privateCharacter.id}/settings`,201,publicCA)
+ const visibleCA=(await request(base,200,undefined,1)).tokens.find(t=>t.id===privatePresence.id)
+ assert.equal(visibleCA.defense,0)
+ assert.equal(visibleCA.observation,null)
+ assert.ok(!visibleCA.settings.bars.length)
  assert.ok(!('visible_to' in shared))
  assert.ok(guest.character_folders.some(f=>f.id===folder.id))
  await asset(shared.sheet_background_url,200,1,image(80,110))
@@ -411,11 +427,6 @@ async function main(){
  assert.ok(guest.tokens.some(t=>t.character_id===privateCharacter.id))
  await asset(shared.sheet_background_url,404,1)
  assert.ok((await request(base,200)).characters.some(c=>c.id===privateCharacter.id),'Mestre sempre vê a ficha.')
- const profileSettings={
-  bars:[{value:8,max:12}],auras:[{radius:0,shape:'circle',color:'#7444aa',opacity:35},{radius:0,shape:'circle',color:'#7444aa',opacity:35}],
-  conditions:[],image:{opacity:100,mirrored:false},vision:{enabled:true,bright:12,dim:6,dark:3,angle:120},
-  light:{bright:2,dim:4,angle:360},
- }
  await request(privateProperties,403,{defense:15,observation:12,settings:profileSettings,save_state:true},1)
  await request(privateProperties,400,{defense:15,observation:12,settings:profileSettings,field_updates:{[randomUUID()]:9}})
  await request(privateProperties,201,{defense:15,observation:12,settings:profileSettings,save_state:true})

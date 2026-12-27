@@ -51,13 +51,14 @@ export function resolvedBars(bars: Bar[], sheet: StoredSheet | null) {
 }
 
 export function tokenSettings(input: unknown) {
-  const { bars, auras, conditions, image, vision, light } = record(input)
+  const { privateDefense, bars, auras, conditions, image, vision, light } = record(input)
   if (!Array.isArray(bars) || bars.length > 12) return invalid()
   const imageData = record(image)
   const visionData = record(vision)
   if (!Array.isArray(conditions) || conditions.some(id => typeof id !== 'string' || !conditionIds.has(id))
     || conditions.length !== new Set(conditions).size) return invalid()
   return {
+    ...(privateDefense === undefined ? {} : { privateDefense: boolean(privateDefense) }),
     bars: bars.map(record).map(bar => ({
       value: bar.value === null ? null : integer(bar.value, -2147483648, 2147483647, 'Valor da barra'),
       max: bar.max === null ? null : integer(bar.max, 1, 2147483647, 'Máximo da barra'),

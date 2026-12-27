@@ -11,9 +11,24 @@ import { applyLinkedBarUpdates, tokenSettings } from './token-settings'
 import { integer, position } from './tabletop-rules'
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-export type CharacterRow={id:string;campaign_id:string;owner_id:string;folder_id:string|null;visible_to:string[];name:string;color:string;description:string;notes:string;sheet:StoredSheet;sheet_background_file:string|null;description_format:'plain'|'html';notes_format:'plain'|'html';appearance_file:string|null;token_file:string|null}
+export type CharacterRow={token_state?:ReturnType<typeof parseTokenState>|null;id:string;campaign_id:string;owner_id:string;folder_id:string|null;visible_to:string[];name:string;color:string;description:string;notes:string;sheet:StoredSheet;sheet_background_file:string|null;description_format:'plain'|'html';notes_format:'plain'|'html';appearance_file:string|null;token_file:string|null}
 export type CharacterContext={campaign:{id:string;owner_id:string};user:{id:string};master:boolean;scene:{id:string;cell_size:number;snap:boolean;width:number;height:number;grid_type:string}}
 export type CharacterFiles=Partial<Record<string,Express.Multer.File[]>>
+
+function parseTokenState(raw: unknown) {
+  let state
+  try {
+    state = JSON.parse(String(raw))
+  } catch {
+    throw new BadRequestException('Propriedades do token inválidas.')
+  }
+  if (!state || typeof state !== 'object') throw new BadRequestException('Propriedades do token inválidas.')
+  return {
+    defense: state.defense === null ? null : integer(state.defense, -2147483648, 2147483647, 'CA'),
+    observation: state.observation === null ? null : integer(state.observation, -2147483648, 2147483647, 'Observação'),
+    settings: tokenSettings(state.settings),
+  }
+}
 
 @Injectable()
 export class Characters {
@@ -23,7 +38,7 @@ export class Characters {
     const image=(kind:string,file:string|null)=>file?`/api/campaigns/${character.campaign_id}/tabletop/characters/${character.id}/images/${kind}/${file}`:null
     const sheet=character.sheet.version===2?{...character.sheet,pages:character.sheet.pages.map(({backgroundFile,...page})=>({...page,backgroundUrl:image('sheet',backgroundFile??null)}))}:character.sheet
     if (!editable && sheet.version === 2) delete sheet.macros
-    return {id:character.id,owner_id:character.owner_id,folder_id:character.folder_id,...(master ? {visible_to:character.visible_to} : {}),name:character.name,color:character.color,description:character.description,notes:editable?character.notes:'',description_format:character.description_format,notes_format:character.notes_format,sheet,sheet_background_url:sheet.version===2?sheet.pages[0]?.backgroundUrl??null:image('sheet',character.sheet_background_file),appearance_url:image('appearance',character.appearance_file),token_url:image('token',character.token_file)}
+    return {...(editable && character.token_state ? { token_state: character.token_state } : {}),id:character.id,owner_id:character.owner_id,folder_id:character.folder_id,...(master ? {visible_to:character.visible_to} : {}),name:character.name,color:character.color,description:character.description,notes:editable?character.notes:'',description_format:character.description_format,notes_format:character.notes_format,sheet,sheet_background_url:sheet.version===2?sheet.pages[0]?.backgroundUrl??null:image('sheet',character.sheet_background_file),appearance_url:image('appearance',character.appearance_file),token_url:image('token',character.token_file)}
   }
 
   async find(campaign:string,id:string):Promise<CharacterRow>{
@@ -78,6 +93,7 @@ export class Characters {
       if(body[key]!==undefined&&(typeof body[key]!=='string'||(body[key] as string).length>20000))throw new BadRequestException(`Campo ${key} inválido: use até 20000 caracteres.`)
       if(body[key]!==undefined&&body.text_format==='html'){body[key]=cleanCharacterHtml(body[key] as string);if((body[key] as string).length>20000)throw new BadRequestException('Texto formatado muito longo.')}
     }
+    const profile = body.token_state === undefined ? undefined : parseTokenState(body.token_state)
     const visibleTo = await this.parseVisibility(access, body.visible_to)
     const sheet=body.sheet===undefined?undefined:characterSheet(body.sheet)
     validateSheetFieldLimit(sheet, existing?.sheet)
@@ -135,6 +151,17 @@ export class Characters {
         if(previous.token_file&&previous.token_file!==token)old.push({category:'tokens',name:previous.token_file})
       }else{
         character=(await client.query('INSERT INTO tabletop_characters(id,campaign_id,owner_id,name,color,appearance_file,token_file,description,notes,description_format,notes_format,sheet,sheet_background_file,visible_to) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14) RETURNING *',[randomUUID(),access.campaign.id,owner,name,color,appearance,token,description,notes,descriptionFormat,notesFormat,JSON.stringify(savedSheet),background,visibleTo??[]])).rows[0]
+      }
+      if (profile) {
+        await client.query('UPDATE tabletop_characters SET token_state=$1 WHERE id=$2', [profile, character.id])
+        character.token_state = profile
+        const prior = previous?.token_state
+        const restricted = profile.settings.privateDefense ?? true
+        if (profile.defense !== (prior?.defense ?? null) || restricted !== (prior?.settings?.privateDefense ?? true)) {
+          await client.query(`UPDATE tabletop_tokens SET defense=$1,
+            settings=jsonb_set(settings,'{privateDefense}',to_jsonb($2::boolean))
+            WHERE character_id=$3 AND campaign_id=$4`, [profile.defense, restricted, character.id, access.campaign.id])
+        }
       }
       await client.query('COMMIT')
       for(const file of old)await this.cleanup(access,file)

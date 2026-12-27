@@ -24,6 +24,7 @@ export const newTokenBar = (): TokenBar => ({ value: null, max: null })
 export const tokenBarColor = (index: number) => barColors[index % barColors.length]!
 
 export type TokenSettings = {
+  privateDefense?: boolean
   bars: TokenBar[]
   auras: { radius: number; shape: 'circle' | 'square'; color: string; opacity: number }[]
   conditions: string[]
@@ -34,6 +35,7 @@ export type TokenSettings = {
 
 export function editableTokenSettings(saved?: Partial<TokenSettings>): TokenSettings {
   return {
+    privateDefense: saved?.privateDefense ?? true,
     bars: saved?.bars?.map(bar => ({ ...bar })) ?? Array.from({ length: 3 }, newTokenBar),
     auras: ['#e8c764', '#81d8ae'].map((color, index) => ({
       radius: 0, shape: 'circle', color, opacity: 35, ...saved?.auras?.[index],

@@ -1,16 +1,18 @@
 <script setup lang="ts">
+import { QDialog } from 'quasar'
 import { computed, ref, watch } from 'vue'
 import FilterSelect from './FilterSelect.vue'
 import { editableTokenSettings, maxTokenBars, newTokenBar, tokenBarColor, tokenConditions } from '../tabletop/token-settings'
 import type { Token, TokenPropertiesUpdate } from '../tabletop/types'
 
 const props = defineProps<{
-  token?: Token
+  embedded?: boolean
+  token?: Pick<Token, 'id' | 'name' | 'color' | 'token_url' | 'defense' | 'observation' | 'settings'>
   fields: { id: string; label: string; reference: string; value: string; readOnly?: boolean }[]
   unit: string
   busy: boolean
-  error: string
-  save: (tokenId: string, properties: TokenPropertiesUpdate) => Promise<boolean>
+  error?: string
+  save?: (tokenId: string, properties: TokenPropertiesUpdate) => Promise<boolean>
 }>()
 const emit = defineEmits<{ close: [] }>()
 const defense = ref<number | ''>('')
@@ -52,6 +54,7 @@ const sightRanges = [{ key: 'bright', label: 'Sob luz intensa' }, { key: 'dim', 
   { key: 'dark', label: 'Na escuridão' }] as const
 const lightRanges = [{ key: 'bright', label: 'Alcance da luz intensa' }, { key: 'dim', label: 'Alcance da luz fraca' }] as const
 
+let initial = ''
 watch(() => props.token?.id, () => {
   defense.value = props.token?.defense ?? ''
   observation.value = props.token?.observation ?? ''
@@ -59,16 +62,15 @@ watch(() => props.token?.id, () => {
   tab.value = 'properties'
   saveState.value = false
   linkedDraft.value = {}
+  initial = JSON.stringify(properties())
 }, { immediate: true })
 
-async function save() {
-  const token = props.token
-  if (!token || props.busy) return
+function properties(): TokenPropertiesUpdate {
   const linkedIds = new Set(settings.value.bars.flatMap(bar => [bar.valueFieldId, bar.maxFieldId]))
   const entries = Object.entries(linkedDraft.value)
     .filter(([id]) => linkedIds.has(id))
     .map(([id, value]) => [id, value === '' ? null : value])
-  const saved = await props.save(token.id, {
+  return {
     save_state: saveState.value,
     ...(entries.length ? { field_updates: Object.fromEntries(entries) } : {}),
     defense: defense.value === '' ? null : defense.value,
@@ -86,16 +88,27 @@ async function save() {
       light: { ...settings.value.light, bright: Number(settings.value.light.bright),
         dim: Number(settings.value.light.dim), angle: Number(settings.value.light.angle) },
     },
-  })
+  }
+}
+defineExpose({
+  changedState() {
+    const state = properties()
+    return JSON.stringify(state) === initial ? undefined : state
+  },
+})
+async function save() {
+  if (!props.token || !props.save || props.busy) return
+  const saved = await props.save(props.token.id, properties())
   if (saved) emit('close')
 }
 </script>
 
 <template>
-  <q-dialog :model-value="!!token" :persistent="busy" @update:model-value="value => !value && emit('close')">
-    <q-card v-if="token" class="modal token-properties">
+  <component :is="embedded ? 'div' : QDialog" v-bind="embedded ? {} : { modelValue: !!token, persistent: busy }"
+    @update:model-value="(value: boolean) => !value && emit('close')">
+    <q-card v-if="token" flat class="token-properties" :class="{ modal: !embedded }">
       <q-card-section>
-        <h2>Propriedades do token</h2>
+        <h2 v-if="!embedded">Propriedades do token</h2>
         <div class="token-name"><span aria-hidden="true" :style="{ background: token.color }"></span>{{ token.name }}</div>
         <q-tabs v-model="tab" align="left" no-caps outside-arrows mobile-arrows class="token-tabs" aria-label="Opções do token">
           <q-tab name="properties" label="Propriedades" />
@@ -104,10 +117,10 @@ async function save() {
           <q-tab name="image" label="Imagem" />
           <q-tab name="vision" label="Visão e luz" />
         </q-tabs>
-        <form @submit.prevent="save">
+        <component :is="embedded ? 'div' : 'form'" @submit.prevent="save">
           <section v-if="tab === 'properties'" aria-label="Propriedades">
             <div class="token-property-fields">
-              <label>Defesa
+              <label>Defesa (CA)
                 <input v-model.number="defense" type="number" step="1" min="-2147483648" max="2147483647"
                   inputmode="numeric" placeholder="CA" :disabled="busy">
               </label>
@@ -116,6 +129,10 @@ async function save() {
                   inputmode="numeric" placeholder="Percepção passiva" :disabled="busy">
               </label>
             </div>
+            <label class="table-checkbox">
+              <input v-model="settings.privateDefense" type="checkbox" :disabled="busy"> Visível somente ao mestre
+            </label>
+            <p class="privacy-hint">O dono do token também vê a CA. Desmarque para mostrar o escudo aos demais jogadores.</p>
             <fieldset v-for="(bar,index) in settings.bars" :key="index" class="token-fieldset" :disabled="busy">
               <legend><span class="color-dot" :style="{ background: tokenBarColor(index) }"></span>Barra {{ index + 1 }}</legend>
               <div class="token-property-fields">
@@ -129,7 +146,7 @@ async function save() {
                     :min="side.value === 'max' ? 1 : -2147483648" max="2147483647"
                     :aria-label="`${side.label} da barra ${index+1}`">
                   <input v-else type="number" step="1" :min="side.value === 'max' ? 1 : -2147483648" max="2147483647"
-                    :value="linkedValue(bar[side.field]!)" :disabled="busy || !fieldsById.has(bar[side.field]!) || fieldsById.get(bar[side.field]!)?.readOnly"
+                    :value="linkedValue(bar[side.field]!)" :disabled="embedded || busy || !fieldsById.has(bar[side.field]!) || fieldsById.get(bar[side.field]!)?.readOnly"
                     :aria-label="`${side.label} vinculado da barra ${index+1}`"
                     @input="editLinkedValue(bar[side.field]!,$event)">
 
@@ -204,21 +221,23 @@ async function save() {
               </div>
             </fieldset>
           </section>
-          <label class="table-checkbox token-save-state">
+          <label v-if="!embedded" class="table-checkbox token-save-state">
             <input v-model="saveState" type="checkbox" :disabled="busy"> Salvar estado para novos mapas
           </label>
           <p v-if="error" role="alert" class="token-properties-error">{{ error }}</p>
-          <div class="modal-actions">
+          <div v-if="!embedded" class="modal-actions">
             <button type="button" class="text-button" :disabled="busy" @click="emit('close')">Cancelar</button>
             <button class="primary" :disabled="busy">Salvar</button>
           </div>
-        </form>
+        </component>
       </q-card-section>
     </q-card>
-  </q-dialog>
+  </component>
 </template>
 
 <style scoped>
+.privacy-hint { font-size:12px;color:#cbb7db; }
+.token-properties:not(.modal) { background:transparent;color:inherit; }
 .token-properties.modal { width:560px; }
 .token-tabs { margin:12px 0;border-bottom:1px solid #58406d; }
 .token-tabs :deep(.q-tab) { min-height:38px;padding:0 10px; }
