@@ -18,7 +18,7 @@ Os 28 testes unitários e a suíte da mesa no Chromium passaram. A suíte abriu 
 
 O painel separa os ajustes em abas. **Propriedades** começa com três barras de valor e máximo. É possível adicionar ou remover barras, até o total de 12 por token. Cada barra preenchida aparece acima do token. Em **Auras**, configure até duas áreas com raio na unidade do cenário, forma circular ou quadrada, cor e opacidade. **Condições** oferece pesquisa, seleção múltipla, marcadores coloridos e a opção de limpar todos. **Imagem** mostra a prévia e permite ajustar a opacidade e o espelhamento da presença atual.
 
-Na aba **Visão e luz**, configure o alcance sob luz intensa, fraca e na escuridão. O token também pode emitir luz intensa e fraca. Os ângulos de visão e luz acompanham a rotação do token e as distâncias usam a escala do cenário. A névoa aparece para o jogador quando ele controla um token com **Possui visão** na camada Geral. Ela acompanha as áreas visíveis no momento. Paredes e memória de exploração ficam para uma etapa futura.
+Na aba **Visão e luz**, configure o alcance sob luz intensa, fraca e na escuridão. O token também pode emitir luz intensa e fraca. Os ângulos de visão e luz acompanham a rotação do token e as distâncias usam a escala do cenário. A opção **Névoa de batalha** do cenário controla a cobertura e a memória de exploração descritas abaixo.
 
 O menu do navegador podia receber o evento após o painel já ter aberto. O mapa agora cancela o evento também nessa transição e descarta o registro do gesto ao iniciar outro clique. O arraste com o botão direito permanece como controle de câmera.
 
@@ -69,3 +69,20 @@ Passaram os builds, a tipagem, os 30 testes unitários, a integração de person
 Em `TabletopBoard.vue`, o tamanho projetado em pixels determina a posição. Abaixo de 56 px, o olho e o escudo ficam centralizados entre a imagem e o nome. Se houver apenas um, ele fica no centro. O tamanho mínimo dos ícones caiu cerca de 17%. A altura reservada para o nome é arredondada para cima para evitar perda de nitidez por deslocamento fracionário. Em tokens maiores os ícones continuam no canto inferior direito.
 
 Passaram a tipagem, o build web, os 30 testes unitários e a suíte completa da mesa no Chromium. A verificação por pixels cobre o escudo sozinho, os dois indicadores abaixo da imagem e a cor do nome na linha seguinte.
+
+## Névoa de batalha e visão selecionada
+
+O mestre pode ativar a névoa por cenário. A memória pertence ao jogador e ao cenário. A visão atual combina os tokens controlados na camada Geral. O mestre mantém o mapa inteiro com escurecimento leve e pode destacar a visão de um token selecionado. A API registra posições confirmadas, sem revelar terreno durante uma prévia de arraste.
+
+### Como usar
+
+1. Em **Cenários**, crie ou edite o cenário, marque **Névoa de batalha** e salve. Ela começa desligada para cenários antigos e novos.
+2. Coloque um token na camada Geral e atribua o controle ao jogador. Em **Visão e luz**, marque **Possui visão** e configure alcances e ângulo. Sem fontes de luz, use o alcance **Na escuridão**. O token sempre revela meio quadrado de raio na origem.
+3. Selecione o token como mestre. **Destacar visão** liga ou desliga o contorno verde-água da área efetiva. A prévia acompanha a rotação e o arraste. Ela não grava exploração para os jogadores.
+4. Entre como jogador. A região desconhecida fica preta, a explorada recebe preto com 58% de opacidade e a visão atual fica livre. O mestre recebe apenas 20% de sombra. Desligar a névoa preserva o histórico.
+
+### Decisões e limites
+
+A função compartilhada em `apps/api/src/token-vision.ts` calcula os setores de visão e luz. A API filtra tokens pelo centro antes de montar a resposta. O fundo continua sendo carregado pelo navegador, portanto a cobertura visual não protege o arquivo do mapa contra acesso direto. Use a camada Mestre para conteúdo secreto. Paredes não bloqueiam a visão nesta etapa.
+
+A tabela `tabletop_exploration` usa uma máscara por jogador e cenário. Cada bit indica se uma pequena região já foi observada. O maior lado tem até 1024 amostras. O histórico considera posições recebidas nas consultas da mesa, sem interpolar trajetos. A mudança das dimensões do mapa reinicia a máscara na próxima consulta. A visão atual é desenhada com arcos, sem a limitação de resolução da memória.

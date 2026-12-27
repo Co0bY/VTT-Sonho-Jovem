@@ -190,6 +190,13 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
       await client.query(`
         ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS width integer NOT NULL DEFAULT 3200 CHECK(width BETWEEN 128 AND 16384);
         ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS height integer NOT NULL DEFAULT 2200 CHECK(height BETWEEN 128 AND 16384);
+        ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS battle_fog boolean NOT NULL DEFAULT false;
+        CREATE TABLE IF NOT EXISTS tabletop_exploration (
+          scene_id uuid REFERENCES tabletop_scenes(id) ON DELETE CASCADE,
+          user_id uuid REFERENCES users(id) ON DELETE CASCADE,
+          signature text NOT NULL, explored bytea NOT NULL,
+          PRIMARY KEY(scene_id,user_id)
+        );
         ALTER TABLE tabletop_tokens ADD COLUMN IF NOT EXISTS settings jsonb NOT NULL DEFAULT '{}'::jsonb;
         ALTER TABLE tabletop_tokens ADD COLUMN IF NOT EXISTS defense integer;
         ALTER TABLE tabletop_tokens ADD COLUMN IF NOT EXISTS observation integer;

@@ -30,7 +30,7 @@ async function until(check) {for(let i=0;i<60;i++){if(await check())return;await
 async function contextFor(token) {
   const context = await browser.newContext({viewport:{width:1440,height:960}})
   await context.addCookies([{name:'vtt_session',value:token,domain:'127.0.0.1',path:'/',httpOnly:true,sameSite:'Lax'}])
-  await context.route('**/api/**', async route=>{
+  await context.route('http://127.0.0.1:9014/api/**', async route=>{
     const url = new URL(route.request().url())
     const response = await route.fetch({url:`http://127.0.0.1:3104${url.pathname.replace(/^\/api/,'')}${url.search}`})
     await route.fulfill({response})
@@ -325,6 +325,25 @@ async function main() {
   await composer.click()
   await diceCanvas.waitFor({state:'detached'})
   assert.equal(await composer.evaluate(el=>document.activeElement===el),true)
+  const outline=page.getByLabel('Destacar visão',{exact:true})
+  assert.ok(await outline.isChecked())
+  const masterFog=page.locator('.board-fog')
+  await masterFog.waitFor({state:'visible'})
+  assert.ok(await masterFog.evaluate(canvas=>{
+    const data=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data
+    return data.some((v,i)=>i%4===3&&v>160&&data[i-2]>220&&data[i-3]<130)
+  }),'Contorno da visão do token selecionado')
+  await outline.uncheck()
+  await masterFog.waitFor({state:'hidden'})
+  async function setBattleFog(enabled) {
+    await page.getByRole('button',{name:'Cenários',exact:true}).click()
+    await page.getByRole('button',{name:'Editar Cenário principal',exact:true}).click()
+    await page.getByLabel('Névoa de batalha',{exact:true}).setChecked(enabled)
+    await page.getByRole('button',{name:'Salvar cenário',exact:true}).click()
+    await until(async()=> (await snapshot()).scene.battle_fog===enabled)
+    await page.getByRole('button',{name:'Chat',exact:true}).click()
+  }
+  await setBattleFog(true)
   // A second session must receive the persisted messages and be able to move its own token.
   const playerContext=await contextFor(playerToken), playerPage=await playerContext.newPage()
   await playerPage.goto(`http://127.0.0.1:9014/mesas/${campaignId}`)
@@ -333,7 +352,30 @@ async function main() {
     const pixels = canvas.getContext('2d').getImageData(Math.round(canvas.width/4), Math.round(canvas.height/2),1,1)
     return pixels.data[3] === 255
   }),'A região fora da visão deve aparecer coberta para o controlador')
-  assert.equal(await page.locator('.board-fog').isVisible(),false)
+  assert.ok(await masterFog.evaluate(canvas=>{
+    const alpha=canvas.getContext('2d').getImageData(canvas.width/2,canvas.height/2,1,1).data[3]
+    return alpha>0 && alpha<80
+  }),'Mestre vê sombra leve')
+  const playerBoard=await playerPage.locator('.pixi-board').boundingBox()
+  const playerScale=Math.min(1,(playerBoard.width-140)/3200,(playerBoard.height-140)/2200)
+  const oldPosition=(await snapshot()).tokens[0]
+  const center=[playerBoard.width/2+(oldPosition.x-1600)*playerScale,playerBoard.height/2+(oldPosition.y-1100)*playerScale]
+  const alphaAtCenter=()=>playerPage.locator('.board-fog').evaluate((canvas,[x,y])=>
+    canvas.getContext('2d').getImageData(x,y,1,1).data[3],center)
+  assert.equal(await alphaAtCenter(),0)
+  async function moveForFog(x,y) {
+    const moved=await fetch(`http://127.0.0.1:3104/campaigns/${campaignId}/tabletop/tokens/${oldPosition.id}/move`,{
+      method:'POST',headers:{Cookie:`vtt_session=${ownerToken}`,'Content-Type':'application/json'},body:JSON.stringify({x,y})})
+    assert.equal(moved.status,201)
+  }
+  await moveForFog(320,320)
+  await until(async()=> (await alphaAtCenter())>100 && (await alphaAtCenter())<200)
+  await playerPage.reload()
+  await playerPage.locator('.board-fog').waitFor({state:'visible'})
+  assert.ok((await alphaAtCenter())>100 && (await alphaAtCenter())<200)
+  await moveForFog(oldPosition.x,oldPosition.y)
+  await until(async()=> (await alphaAtCenter())===0)
+  await setBattleFog(false)
   const clearEffects = {
     ...configuredToken.settings,
     vision:{...configuredToken.settings.vision,enabled:false},

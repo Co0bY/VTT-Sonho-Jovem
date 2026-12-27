@@ -5,7 +5,7 @@ import { tokenBarColor, tokenConditions } from '../tabletop/token-settings'
 import { distancePixels, drawTokenFog, tokenVisibility, tokenPointVisible, type Sector } from '../tabletop/token-vision'
 import type { Scene, Token, Tool, Layer, SceneObject, Rect } from '../tabletop/types'
 import { minimumTokenSize, rotationAngle, tokenBounds, hexGridSegments, imagePoint, imageContains, resizeImage, toWorld, zoomAt, tokenPosition, measureRuler, type Camera, type Point } from '../tabletop/geometry'
-const props = defineProps<{ scene: Scene; tokens: Token[]; objects: SceneObject[]; layer: Layer; userId: string; master: boolean; tool: Tool; selected: string; locked: boolean }>()
+const props = defineProps<{ scene: Scene; highlightSight: boolean; tokens: Token[]; objects: SceneObject[]; layer: Layer; userId: string; master: boolean; tool: Tool; selected: string; locked: boolean }>()
 const emit = defineEmits<{ move: [id: string, point: Point]; select: [id: string]; properties: [id: string]; zoom: [percent: number]; transform: [id:string,rect:Rect]; edit: [id:string,rect:Rect]; remove: [id:string]; place:[id:string,point:Point]; resize:[id:string,rect:Rect]; rotate:[id:string,rotation:number,free:boolean] }>()
 const host = ref<HTMLDivElement>(), fog = ref<HTMLCanvasElement>(), failure = ref(''), backgroundError = ref(''), backgroundLoading = ref(false)
 let backgroundTexture: Texture | undefined, backgroundAbort: AbortController | undefined, backgroundVersion = 0
@@ -158,7 +158,8 @@ function paint() {
   world.position.set(camera.x, camera.y); world.scale.set(camera.scale)
   const { width, height, cell_size: cell } = props.scene
   const displayed = displayTokens()
-  const visibility = tokenVisibility(displayed, props.scene, props.userId, props.master)
+  const preview = props.master && props.highlightSight ? props.selected : undefined
+  const visibility = props.scene.fog?.view ?? tokenVisibility(displayed, props.scene, props.userId, props.master, preview)
   const base = new Graphics().roundRect(0, 0, width, height, 8).fill(0x25272d).stroke({ color: 0x55505f, width: 2 })
   // Neutral scene keeps maps/geometry independent of the application UI.
   world.addChild(base)
@@ -250,7 +251,7 @@ function paint() {
     text.scale.set(1 / camera.scale);text.position.set(ruler.end.x + 12 / camera.scale, ruler.end.y - 25 / camera.scale); world.addChild(text)
   }
   app.render()
-  if (fog.value) drawTokenFog(fog.value, props.scene, camera, visibility, fogBuffers, app.screen.width, app.screen.height)
+  if (fog.value) drawTokenFog(fog.value, props.scene, camera, visibility, fogBuffers, app.screen.width, app.screen.height, props.master)
 }
 function backgroundBounds():Rect|undefined{
   if(props.scene.background_transform)return props.scene.background_transform
@@ -304,7 +305,7 @@ function drawHandles(){
   world.addChild(g)
 }
 function hitToken(at: Point) {
-  if (!tokenPointVisible(at, tokenVisibility(displayTokens(), props.scene, props.userId, props.master))) return
+  if (!tokenPointVisible(at, props.scene.fog?.view ?? tokenVisibility(displayTokens(), props.scene, props.userId, props.master))) return
   return [...props.tokens].reverse().find(token => token.layer === props.layer &&
     contains(at, tokenBounds(token, props.scene.cell_size, token.token_url ? tokenTextures.get(token.token_url) : undefined)))
 }
@@ -497,13 +498,13 @@ watch(() => props.scene.grid_type, () => {
   app.stage.addChild(world)
   paint()
 }, {flush:'post'})
-watch(() => [props.tokens, props.objects, props.scene, props.selected,props.layer], paint, { deep: true })
+watch(() => [props.tokens, props.objects, props.scene, props.selected,props.layer,props.highlightSight], paint, { deep: true })
 watch([()=>props.scene.width,()=>props.scene.height],()=>{manipulation=undefined;drag=undefined;center()})
 watch(() => [props.tool,props.layer], () => { manipulation=undefined;drag = undefined; paint() })
 onMounted(async () => {
   document.addEventListener('contextmenu', preventBrowserMenu, true)
   document.addEventListener('pointerdown', resetRightClick, true)
-  for (let index = 0; index < 3; index++) fogBuffers.push(document.createElement('canvas'))
+  for (let index = 0; index < 4; index++) fogBuffers.push(document.createElement('canvas'))
   const instance = new Application()
   try {
     await instance.init({ width: host.value?.clientWidth || 800, height: host.value?.clientHeight || 600, background: '#15141c', antialias: true, autoDensity: true, resolution: Math.min(devicePixelRatio, 2), autoStart: false })

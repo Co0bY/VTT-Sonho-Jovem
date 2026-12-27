@@ -1,3 +1,5 @@
+import { exploration } from './exploration'
+import { tokenVisibility, tokenPointVisible } from './token-vision'
 import { resolvedBars, tokenFieldResolver } from './token-settings'
 import { Query, Body, Controller, Get, Post, Param, Req, Res, Injectable, Module, UnauthorizedException, BadRequestException, ForbiddenException, ConflictException, NotFoundException, HttpException, UseInterceptors, UploadedFile, UploadedFiles, StreamableFile } from '@nestjs/common'
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
@@ -254,7 +256,12 @@ class ApiController {
         AND ($2::boolean OR EXISTS(SELECT 1 FROM tabletop_characters c WHERE c.folder_id=f.id
         AND (c.owner_id=$3 OR $3=ANY(c.visible_to)))) ORDER BY lower(f.name),f.id`,[id,access.master,access.user.id]),
     ])
-    const visibleTokens = tokens.rows.map(({ token_file, linked_sheet, settings, defense, observation, ...token }) => {
+    const view = tokenVisibility(tokens.rows, access.scene, access.user.id, access.master)
+    const fog = view.restricted ? {
+      explored: await exploration(this.db.pool, access.scene, access.user.id, view),
+      view,
+    } : undefined
+    const visibleTokens = tokens.rows.filter(token => tokenPointVisible(token, view)).map(({ token_file, linked_sheet, settings, defense, observation, ...token }) => {
       const resolve = tokenFieldResolver(linked_sheet)
       const bars = resolvedBars(settings.bars ?? [], resolve)
       const privileged = access.master || token.owner_id === access.user.id
@@ -269,7 +276,7 @@ class ApiController {
         token_url: token_file ? `/api/campaigns/${id}/tabletop/characters/${token.character_id}/images/token/${token_file}` : null,
       }
     })
-    return { characters:characters.rows.map(character=>this.characters.present(character, { editable: access.master || character.owner_id === access.user.id, master: access.master })), character_folders:characterFolders.rows, folders:folders.rows, campaign: access.campaign, user: access.user, role: access.master ? 'mestre' : 'jogador', scene: this.scenes.present(access.scene), scenes: sceneList.rows.map(scene => this.scenes.present(scene)), tokens: visibleTokens, objects: objects.rows.map(object=>({...object,image_url:`/api/campaigns/${id}/tabletop/objects/${object.id}/image`})), ...chat, members: members.rows }
+    return { characters:characters.rows.map(character=>this.characters.present(character, { editable: access.master || character.owner_id === access.user.id, master: access.master })), character_folders:characterFolders.rows, folders:folders.rows, campaign: access.campaign, user: access.user, role: access.master ? 'mestre' : 'jogador', scene: { ...this.scenes.present(access.scene), fog }, scenes: sceneList.rows.map(scene => this.scenes.present(scene)), tokens: visibleTokens, objects: objects.rows.map(object=>({...object,image_url:`/api/campaigns/${id}/tabletop/objects/${object.id}/image`})), ...chat, members: members.rows }
   }
   @Post('campaigns/:id/tabletop/settings') async tableSettings(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() req: Request) {
     this.accounts.mutation(req)
@@ -282,11 +289,13 @@ class ApiController {
     const access = await this.tableAccess(id,req)
     if (!access.master) throw new ForbiddenException('Somente o mestre pode criar cenários.')
     const name = field(body,'name',1,100)
+    const fog = (body as Record<string,unknown>).battle_fog
+    if (fog !== undefined && typeof fog !== 'boolean') throw new BadRequestException('Névoa de batalha inválida.')
     const size=sceneSize(body as Record<string,unknown>,{width:3200,height:2200})
     const folder=await this.scenes.folderId(id,(body as Record<string,unknown>)?.folder_id)
     const cell=integer((body as Record<string,unknown>)?.cell_size??64,32,128,'Tamanho do grid')
     try {
-      const result = await this.db.pool.query('INSERT INTO tabletop_scenes(id,campaign_id,name,width,height,cell_size,folder_id) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[randomUUID(),id,name,size.width,size.height,cell,folder])
+      const result = await this.db.pool.query('INSERT INTO tabletop_scenes(id,campaign_id,name,width,height,cell_size,folder_id,battle_fog) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',[randomUUID(),id,name,size.width,size.height,cell,folder,fog ?? false])
       return this.scenes.present(result.rows[0])
     } catch(error) { if((error as {code?:string}).code==='23505') throw new ConflictException('Já existe um cenário com esse nome nesta mesa.');sceneError(error) }
   }

@@ -1,61 +1,31 @@
-import type { Camera, Point } from './geometry'
-import type { Scene, Token } from './types'
+import type { Camera } from './geometry'
+import type { Scene } from './types'
+import type { Sector, TokenVisibility } from '../../../api/src/token-vision'
+export { distancePixels, tokenVisibility, tokenPointVisible, type Sector } from '../../../api/src/token-vision'
 
-export type Sector = Point & { radius: number; angle: number; direction: number }
-export type TokenVisibility = {
-  brightLights: Sector[]
-  dimLights: Sector[]
-  sight: { origin: Sector; bright: Sector; dim: Sector; dark: Sector }[]
-}
+const memory = new WeakMap<HTMLCanvasElement, { bits: string; mask: HTMLCanvasElement }>()
 
-export function distancePixels(scene: Scene, distance: number) {
-  return Math.min(distance * scene.cell_size / scene.distance_per_cell, 2 * Math.hypot(scene.width, scene.height))
-}
-
-function sector(token: Token, scene: Scene, radius: number, angle: number): Sector {
-  return { x: token.x, y: token.y, radius: distancePixels(scene, radius), angle, direction: (token.rotation ?? 0) * Math.PI / 180 - Math.PI / 2 }
-}
-
-export function tokenVisibility(tokens: Token[], scene: Scene, userId: string, master: boolean): TokenVisibility {
-  const brightLights: Sector[] = [], dimLights: Sector[] = [], sight: TokenVisibility['sight'] = []
-  for (const token of tokens) {
-    if (token.layer === 'mestre' && !master) continue
-    const light = token.settings?.light
-    if (light) {
-      if (light.bright > 0) brightLights.push(sector(token, scene, light.bright, light.angle))
-      if (light.dim > 0) dimLights.push(sector(token, scene, light.dim, light.angle))
-    }
-    const vision = token.settings?.vision
-    if (!master && token.owner_id === userId && token.layer === 'geral' && vision?.enabled) {
-      sight.push({
-        origin: sector(token, scene, scene.distance_per_cell / 2, 360),
-        bright: sector(token, scene, vision.bright, vision.angle),
-        dim: sector(token, scene, vision.dim, vision.angle),
-        dark: sector(token, scene, vision.dark, vision.angle),
-      })
-    }
+function exploredMask(canvas: HTMLCanvasElement, data: NonNullable<Scene['fog']>['explored']) {
+  const cached = memory.get(canvas)
+  if (cached?.bits === data.bits && cached.mask.width === data.width && cached.mask.height === data.height) return cached.mask
+  const mask = document.createElement('canvas')
+  mask.width = data.width
+  mask.height = data.height
+  const context = mask.getContext('2d')!
+  const pixels = context.createImageData(data.width, data.height)
+  const bytes = atob(data.bits)
+  for (let i = 0; i < data.width * data.height; i++) {
+    if (bytes.charCodeAt(i >> 3) & (1 << (i & 7))) pixels.data[i * 4 + 3] = 255
   }
-  return { brightLights, dimLights, sight }
-}
-
-export function containsSector(sector: Sector, point: Point) {
-  const dx = point.x - sector.x, dy = point.y - sector.y
-  if (sector.radius <= 0 || sector.angle <= 0 || Math.hypot(dx, dy) > sector.radius) return false
-  if (sector.angle === 360 || (dx === 0 && dy === 0)) return true
-  const difference = Math.atan2(dy, dx) - sector.direction
-  return Math.abs(Math.atan2(Math.sin(difference), Math.cos(difference))) <= sector.angle * Math.PI / 360
-}
-
-export function tokenPointVisible(point: Point, visibility: TokenVisibility) {
-  if (!visibility.sight.length) return true
-  const lighting = visibility.brightLights.some(light => containsSector(light, point)) ? 'bright'
-    : visibility.dimLights.some(light => containsSector(light, point)) ? 'dim' : 'dark'
-  return visibility.sight.some(view => containsSector(view.origin, point) || containsSector(view.dark, point) || containsSector(view[lighting], point))
+  context.putImageData(pixels, 0, 0)
+  memory.set(canvas, { bits: data.bits, mask })
+  return mask
 }
 
 export function drawTokenFog(canvas: HTMLCanvasElement, scene: Scene, camera: Camera, visibility: TokenVisibility,
-  buffers: HTMLCanvasElement[], width: number, height: number) {
-  canvas.hidden = !visibility.sight.length
+  buffers: HTMLCanvasElement[], width: number, height: number, master: boolean) {
+  const preview = master && visibility.sight.length > 0
+  canvas.hidden = !scene.battle_fog && !preview
   if (canvas.hidden || !width || !height) return
   const contexts = [canvas, ...buffers].map(layer => {
     if (layer.width !== width || layer.height !== height) { layer.width = width; layer.height = height }
@@ -64,8 +34,8 @@ export function drawTokenFog(canvas: HTMLCanvasElement, scene: Scene, camera: Ca
     context.clearRect(0, 0, width, height)
     return context
   })
-  const [fog, bright, dim, cut] = contexts
-  if (!fog || !bright || !dim || !cut) return
+  const [fog, bright, dim, cut, visible] = contexts
+  if (!fog || !bright || !dim || !cut || !visible) return
 
   function fill(context: CanvasRenderingContext2D, area: Sector) {
     if (area.radius <= 0 || area.angle <= 0) return
@@ -82,21 +52,47 @@ export function drawTokenFog(canvas: HTMLCanvasElement, scene: Scene, camera: Ca
   visibility.dimLights.forEach(light => fill(dim, light))
   dim.globalCompositeOperation = 'destination-out'
   dim.drawImage(buffers[0]!, 0, 0)
-  fog.fillStyle = '#15121d'
-  fog.fillRect(camera.x, camera.y, scene.width * camera.scale, scene.height * camera.scale)
-  fog.globalCompositeOperation = 'destination-out'
-
+  const mapWidth = scene.width * camera.scale, mapHeight = scene.height * camera.scale
+  if (scene.battle_fog) {
+    fog.fillStyle = master ? 'rgba(0,0,0,.2)' : '#000'
+    fog.fillRect(camera.x, camera.y, mapWidth, mapHeight)
+    if (!master && scene.fog) {
+      const data = scene.fog.explored
+      fog.globalCompositeOperation = 'destination-out'
+      fog.globalAlpha = .42
+      fog.drawImage(exploredMask(canvas, data), camera.x, camera.y,
+        data.width * data.step * camera.scale, data.height * data.step * camera.scale)
+      fog.globalAlpha = 1
+    }
+  }
   for (const view of visibility.sight) {
-    fill(fog, view.origin)
-    fill(fog, view.dark)
+    fill(visible, view.origin)
+    fill(visible, view.dark)
     for (const [zone, buffer] of [[view.bright, buffers[0]!], [view.dim, buffers[1]!]] as const) {
       cut.globalCompositeOperation = 'source-over'
       cut.clearRect(0, 0, width, height)
       fill(cut, zone)
       cut.globalCompositeOperation = 'source-in'
       cut.drawImage(buffer, 0, 0)
-      fog.drawImage(buffers[2]!, 0, 0)
+      visible.drawImage(buffers[2]!, 0, 0)
     }
   }
+  const mask = buffers[3]!
+  if (preview) {
+    // O contorno acompanha a união das áreas iluminadas e da visão no escuro.
+    visible.globalCompositeOperation = 'source-in'
+    visible.fillStyle = '#59ffdf'
+    visible.fillRect(0, 0, width, height)
+    fog.save()
+    fog.beginPath()
+    fog.rect(camera.x, camera.y, mapWidth, mapHeight)
+    fog.clip()
+    fog.shadowColor = '#123e44'
+    fog.shadowBlur = 4
+    for (const [x, y] of [[-2,0],[2,0],[0,-2],[0,2]] as const) fog.drawImage(mask, x, y)
+    fog.restore()
+  }
+  fog.globalCompositeOperation = 'destination-out'
+  fog.drawImage(mask, 0, 0)
   fog.globalCompositeOperation = 'source-over'
 }
