@@ -59,3 +59,7 @@ O escudo foi ampliado em 15% e movido para a direita. A checagem de tipos e o te
 ## Observação e vínculos da ficha
 
 O olho fica à esquerda do escudo e mostra a Observação ao mestre e ao dono. Nos dois editores, selecione um campo da ficha em Defesa (CA) ou Observação. O vínculo guarda o identificador do campo, permitindo alterar seu rótulo. A mesa lê o valor ao consultar a ficha. Um campo removido, vazio ou sem inteiro válido oculta o marcador. Para desvincular, escolha **Valor manual**.
+
+Ao salvar a ficha, mudanças na Observação e nos vínculos também chegam às presenças existentes. No editor do mapa, editar um valor vinculado grava o campo da ficha se ele permitir escrita. Na aba integrada, edite o valor na própria ficha. A privacidade dos marcadores não muda as permissões do campo original de uma ficha compartilhada.
+
+Passaram os builds, a tipagem, os 30 testes unitários, a integração de personagens e a suíte da mesa no Chromium. A integração conferiu zero, remoção dos vínculos e ocultação dos identificadores para leitores. O Chromium conferiu o contorno do olho e a atualização nos dois sentidos. Nos testes corrigimos um parâmetro SQL excedente e a prévia de controles ligados ao mesmo campo. A leitura direta do rascunho permite que o Vue acompanhe a primeira edição.
