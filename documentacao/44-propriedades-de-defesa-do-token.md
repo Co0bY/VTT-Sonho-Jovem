@@ -104,3 +104,5 @@ Em **Cenários**, ao criar ou editar um mapa, selecione **Iluminação ambiente*
 Por exemplo, um token com alcances de 18 m, 9 m e 3 m enxerga até 9 m em luz baixa. Uma tocha intensa a 12 m permite ver a região iluminada por ela dentro dos 18 m. O trecho de luz baixa além dos 9 m permanece fora de visão.
 
 A coluna `ambient_light` começa com escuridão para os mapas anteriores e luz plena para novos cenários. O servidor escolhe um único alcance por ponto. O Canvas usa a mesma prioridade para o contorno do mestre e a névoa. Alterar a luz preserva o histórico de exploração.
+
+Passaram os dois builds, a tipagem, os 32 testes unitários, a integração de cenários e a suíte completa no Chromium. Os testes verificaram a prioridade das fontes, o alcance exclusivo por ambiente, a rejeição de opções inválidas e a persistência ao reabrir o editor. O navegador também conferiu as explicações das três opções.
