@@ -54,9 +54,9 @@ function drawTokenMarkers(item: Container, token: Token, top: number, width: num
   if (token.defense != null) {
     const shield = new Container()
     shield.label = `CA ${token.defense}`
-    const size = Math.min(1, Math.max(0.65, width * camera.scale / 48))
+    const size = 1.15 * Math.min(1, Math.max(0.65, width * camera.scale / 48))
     shield.scale.set(size / camera.scale)
-    shield.position.set(-width / 2 - 4 * size / camera.scale, top - 6 * size / camera.scale)
+    shield.position.set(width / 2 + 9 / camera.scale, top - 8 * size / camera.scale)
     const value = new Text({ text: String(token.defense), style: {
       fontFamily: 'Arial', fontWeight: 'bold', fontSize: 13, fill: 0xffffff,
     } })

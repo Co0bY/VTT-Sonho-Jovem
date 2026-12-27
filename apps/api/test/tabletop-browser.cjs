@@ -140,6 +140,11 @@ async function main() {
   await page.waitForFunction(()=>!document.querySelector('.table-status')?.textContent.includes('Salvando'))
   const transparentPixel=await page.screenshot({clip:{...transparentPoint,width:1,height:1},animations:'disabled'})
   assert.ok(transparentPixel.equals(backgroundPixel),'Transparent PNG area must reveal the map rather than an identification-colored background')
+  const shieldShot=await page.screenshot({clip:{
+    x:Math.round(testOrigin.x+1664*testScale),y:Math.round(testOrigin.y+1120*testScale),
+    width:24,height:Math.ceil(32*testScale)+7,
+  },animations:'disabled'})
+  assert.ok(await screenshotHasColor(page,shieldShot,[243,207,137],24),'Escudo da CA no canto inferior direito')
   const labelShot=await page.screenshot({clip:{x:Math.round(testOrigin.x+1632*testScale)-55,y:Math.round(testOrigin.y+(1120+32)*testScale)+8,width:110,height:25},animations:'disabled'})
   const usesIdentificationColor=await screenshotHasColor(page,labelShot,[164,122,226],16)
   assert.equal(usesIdentificationColor,true,'The token label must use the character identification color')
