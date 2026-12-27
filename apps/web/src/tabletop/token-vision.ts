@@ -1,3 +1,4 @@
+import { clippedSector } from './wall-vision'
 import type { Camera } from './geometry'
 import type { Scene } from './types'
 import type { Sector, TokenVisibility } from '../../../api/src/token-vision'
@@ -42,8 +43,13 @@ export function drawTokenFog(canvas: HTMLCanvasElement, scene: Scene, camera: Ca
     const x = camera.x + area.x * camera.scale, y = camera.y + area.y * camera.scale
     const halfAngle = area.angle * Math.PI / 360
     context.beginPath()
-    if (area.angle < 360) context.moveTo(x, y)
-    context.arc(x, y, area.radius * camera.scale, area.direction - halfAngle, area.direction + halfAngle)
+    const polygon = clippedSector(area, visibility.blockers)
+    if (polygon) {
+      for (const p of polygon) context.lineTo(camera.x + p.x * camera.scale, camera.y + p.y * camera.scale)
+    } else {
+      if (area.angle < 360) context.moveTo(x, y)
+      context.arc(x, y, area.radius * camera.scale, area.direction - halfAngle, area.direction + halfAngle)
+    }
     context.closePath()
     context.fill()
   }

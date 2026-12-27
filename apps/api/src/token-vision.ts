@@ -1,6 +1,7 @@
+import { crossing, sightBlockers, type Barrier, type Segment } from './barrier-geometry.ts'
 type Point = { x: number; y: number }
 export type AmbientLight = 'bright' | 'dim' | 'dark'
-type Scene = { ambient_light?: AmbientLight; width: number; height: number; cell_size: number; distance_per_cell: number; battle_fog?: boolean }
+type Scene = { barriers?: Barrier[]; ambient_light?: AmbientLight; width: number; height: number; cell_size: number; distance_per_cell: number; battle_fog?: boolean }
 type Token = Point & {
   id: string; owner_id: string; layer: string; rotation: number
   settings?: {
@@ -10,6 +11,7 @@ type Token = Point & {
 }
 export type Sector = Point & { radius: number; angle: number; direction: number }
 export type TokenVisibility = {
+  blockers: Segment[]
   ambient: AmbientLight
   restricted: boolean
   brightLights: Sector[]
@@ -46,7 +48,7 @@ export function tokenVisibility(tokens: Token[], scene: Scene, userId: string, m
       })
     }
   }
-  return { ambient: scene.ambient_light ?? 'dark', restricted: !!scene.battle_fog && !master, brightLights, dimLights, sight }
+  return { blockers: sightBlockers(scene.barriers ?? []), ambient: scene.ambient_light ?? 'dark', restricted: !!scene.battle_fog && !master, brightLights, dimLights, sight }
 }
 
 export function containsSector(sector: Sector, point: Point) {
@@ -59,7 +61,9 @@ export function containsSector(sector: Sector, point: Point) {
 
 export function tokenPointVisible(point: Point, visibility: TokenVisibility) {
   if (!visibility.restricted) return true
-  const lighting = visibility.ambient === 'bright' || visibility.brightLights.some(light => containsSector(light, point)) ? 'bright'
-    : visibility.ambient === 'dim' || visibility.dimLights.some(light => containsSector(light, point)) ? 'dim' : 'dark'
-  return visibility.sight.some(view => containsSector(view.origin, point) || containsSector(view[lighting], point))
+  const clear = (source: Point) => !visibility.blockers.some(edge => crossing(source, point, edge) < 1 - 1e-7)
+  const reaches = (source: Sector) => containsSector(source, point) && clear(source)
+  const lighting = visibility.ambient === 'bright' || visibility.brightLights.some(reaches) ? 'bright'
+    : visibility.ambient === 'dim' || visibility.dimLights.some(reaches) ? 'dim' : 'dark'
+  return visibility.sight.some(view => reaches(view.origin) || reaches(view[lighting]))
 }

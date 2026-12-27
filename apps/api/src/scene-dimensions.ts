@@ -7,6 +7,6 @@ export function sceneSize(body:Record<string,unknown>,current:{width:number;heig
 }
 export function sceneError(error:unknown):never{
   if((error as {code?:string}).code==='23503')throw new BadRequestException('A pasta não está mais disponível. Atualize a lista e tente novamente.')
-  if((error as {code?:string}).code==='23514')throw new BadRequestException('As dimensões deixariam tokens ou imagens fora do cenário. Reposicione ou redimensione esses itens antes de reduzir a área.')
+  if((error as {code?:string}).code==='23514')throw new BadRequestException('As dimensões deixariam tokens, estruturas ou imagens fora do cenário. Reposicione ou redimensione esses itens antes de reduzir a área.')
   throw error
 }

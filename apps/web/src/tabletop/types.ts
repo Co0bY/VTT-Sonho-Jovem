@@ -1,3 +1,4 @@
+import type { Barrier } from '../../../api/src/barrier-geometry'
 import type { AmbientLight, TokenVisibility } from '../../../api/src/token-vision'
 import type { TokenBar, TokenSettings } from './token-settings'
 import type { Reduction } from './sheet-macros'
@@ -12,6 +13,7 @@ export type Token = TokenProperties & { display_bars?: Pick<TokenBar, 'value' | 
 export type CharacterFolder = {id:string;name:string}
 export type SceneFolder = {id:string;name:string}
 export type Scene = {
+  barriers: Barrier[]
   ambient_light: AmbientLight
   battle_fog: boolean
   fog?: { view: TokenVisibility; explored: { width: number; height: number; step: number; bits: string } }
@@ -20,6 +22,6 @@ export type Member = { id: string; name: string; role: string }
 export type Message = { id: string; content: string; author: string; user_id: string; created_at: string; roll: null | { expression: string; rolls: number[]; modifier: number; total: number } | { expression:string; groups:{expression:string;rolls:number[];reduction:Reduction|'sucesso'|null;total:number|null;success?:{min:number;max:number;hits:number;misses:number}}[];combine:Reduction|null;total:number|null } }
 export type ChatPage = { messages: Message[]; hasOlderMessages: boolean }
 export type Tabletop = { campaign: { id: string; name: string; system: string; description: string }; user: { id: string; name: string }; role: string; characters:Character[]; character_folders:CharacterFolder[]; folders:SceneFolder[]; scene: Scene; scenes: Scene[]; tokens: Token[]; objects: SceneObject[]; messages: Message[]; hasOlderMessages?: boolean; members: Member[] }
-export type Tool = 'select' | 'pan' | 'measure'
+export type Tool = 'walls' | 'select' | 'pan' | 'measure'
 
 export type CharacterCard = Pick<Character,'id'|'name'|'color'|'appearance_url'|'token_url'> & {description:string}

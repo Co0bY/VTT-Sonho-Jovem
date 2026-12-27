@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { Application, Container, Graphics, Text, Texture, Sprite } from 'pixi.js'
+import { clippedSector } from '../tabletop/wall-vision'
+import { drawBarrier, hitBarrier, shape, type Barrier, type WallOptions, type WallAction } from '../tabletop/barriers'
+import { blocksMove, inReach, type Segment } from '../../../api/src/barrier-geometry'
 import { tokenBarColor, tokenConditions } from '../tabletop/token-settings'
 import { distancePixels, drawTokenFog, tokenVisibility, tokenPointVisible, type Sector } from '../tabletop/token-vision'
 import type { Scene, Token, Tool, Layer, SceneObject, Rect } from '../tabletop/types'
 import { minimumTokenSize, rotationAngle, tokenBounds, hexGridSegments, imagePoint, imageContains, resizeImage, toWorld, zoomAt, tokenPosition, measureRuler, type Camera, type Point } from '../tabletop/geometry'
-const props = defineProps<{ scene: Scene; highlightSight: boolean; tokens: Token[]; objects: SceneObject[]; layer: Layer; userId: string; master: boolean; tool: Tool; selected: string; locked: boolean }>()
-const emit = defineEmits<{ move: [id: string, point: Point]; select: [id: string]; properties: [id: string]; zoom: [percent: number]; transform: [id:string,rect:Rect]; edit: [id:string,rect:Rect]; remove: [id:string]; place:[id:string,point:Point]; resize:[id:string,rect:Rect]; rotate:[id:string,rotation:number,free:boolean] }>()
+const props = defineProps<{ scene: Scene; wallOptions: WallOptions; wallId: string; highlightSight: boolean; tokens: Token[]; objects: SceneObject[]; layer: Layer; userId: string; master: boolean; tool: Tool; selected: string; locked: boolean }>()
+const emit = defineEmits<{ wall: [action: WallAction]; pickWall: [id: string]; move: [id: string, point: Point]; select: [id: string]; properties: [id: string]; zoom: [percent: number]; transform: [id:string,rect:Rect]; edit: [id:string,rect:Rect]; remove: [id:string]; place:[id:string,point:Point]; resize:[id:string,rect:Rect]; rotate:[id:string,rotation:number,free:boolean] }>()
 const host = ref<HTMLDivElement>(), fog = ref<HTMLCanvasElement>(), failure = ref(''), backgroundError = ref(''), backgroundLoading = ref(false)
 let backgroundTexture: Texture | undefined, backgroundAbort: AbortController | undefined, backgroundVersion = 0
 const fogBuffers: HTMLCanvasElement[] = []
@@ -40,9 +43,11 @@ function displayTokens() {
   })
 }
 
-function drawSector(graphics: Graphics, area: Sector, color: number, alpha: number) {
+function drawSector(graphics: Graphics, area: Sector, color: number, alpha: number, blockers: Segment[]) {
   if (!area.radius || !area.angle) return
-  if (area.angle === 360) graphics.circle(area.x, area.y, area.radius)
+  const polygon = clippedSector(area, blockers)
+  if (polygon) graphics.poly(polygon.flatMap(p => [p.x, p.y])).closePath()
+  else if (area.angle === 360) graphics.circle(area.x, area.y, area.radius)
   else {
     const half = area.angle * Math.PI / 360
     graphics.moveTo(area.x, area.y).arc(area.x, area.y, area.radius, area.direction - half, area.direction + half).closePath()
@@ -216,8 +221,8 @@ function paint() {
   }
   }
   const effects = new Graphics()
-  for (const area of visibility.dimLights) drawSector(effects, area, 0xffdf89, .10)
-  for (const area of visibility.brightLights) drawSector(effects, area, 0xffdf89, .24)
+  for (const area of visibility.dimLights) drawSector(effects, area, 0xffdf89, .10, visibility.blockers)
+  for (const area of visibility.brightLights) drawSector(effects, area, 0xffdf89, .24, visibility.blockers)
   for (const token of displayed) {
     for (const aura of token.settings?.auras ?? []) {
       if (!aura.radius || !aura.opacity) continue
@@ -243,6 +248,13 @@ function paint() {
     }
     grid.stroke({ color: props.scene.grid_color, width: 1, alpha: props.scene.grid_opacity }); world.addChild(grid)
   }
+  const structures = new Graphics()
+  for (const barrier of props.scene.barriers) {
+    if (stroke?.original?.id === barrier.id) continue
+    drawBarrier(structures, barrier, camera.scale, barrier.id === props.wallId, canInteract(barrier))
+  }
+  if (stroke) drawBarrier(structures, stroke.preview, camera.scale, true, false)
+  world.addChild(structures)
   drawObjects('geral');drawTokens('geral');drawObjects('mestre');drawTokens('mestre')
   drawHandles()
   if (ruler) {
@@ -359,11 +371,60 @@ function updateRuler(start: Point, end: Point, free: boolean) {
   const scene = props.scene
   ruler = measureRuler(start, end, scene.cell_size, scene.distance_per_cell, scene.grid_type, scene.width, scene.height, free)
 }
+let stroke: { pointer: number; start: Point; sampled: Point[]; original?: Barrier; preview: Barrier } | undefined
+function canInteract(b: Barrier) {
+  return props.layer === 'geral' && props.tool === 'select' && b.kind !== 'wall' &&
+    (props.master || (b.interactive && props.tokens.some(t => t.layer === 'geral' && t.owner_id === props.userId && inReach(b, t, props.scene.cell_size))))
+}
+function wallPoint(at: Point) {
+  const scene = props.scene
+  const step = props.wallOptions.snap && scene.grid_type === 'square' ? scene.cell_size : 1
+  const limit = (n: number, max: number) => Math.max(0, Math.min(max, Math.round(n / step) * step))
+  return { x: limit(at.x, scene.width), y: limit(at.y, scene.height) }
+}
+function beginWall(pointer: number, at: Point) {
+  const start = wallPoint(at)
+  const { brush, kind, interactive, transparent } = props.wallOptions
+  if (brush === 'edit') {
+    const original = hitBarrier(props.scene.barriers, at, 8 / camera.scale)
+    emit('pickWall', original?.id ?? '')
+    if (original) stroke = { pointer, start, sampled: [], original, preview: original }
+  } else {
+    stroke = { pointer, start, sampled: [start], preview: { id: '', kind, interactive, transparent, open: false, points: [start] } }
+  }
+  paint()
+}
+function updateWall(at: Point) {
+  if (!stroke) return
+  const end = wallPoint(at)
+  const { original, start, sampled } = stroke
+  if (original) {
+    stroke.preview = { ...original, points: original.points.map(p => ({ x: p.x + end.x - start.x, y: p.y + end.y - start.y })) }
+  } else {
+    const last = sampled.at(-1)!
+    const points = shape(props.wallOptions.brush, start, end, sampled)
+    stroke.preview.points = points.filter((p, i) => !i || Math.hypot(p.x - points[i-1]!.x,p.y - points[i-1]!.y) >= 1)
+    if (props.wallOptions.brush === 'pencil' && sampled.length < 256 &&
+      Math.hypot(end.x - last.x, end.y - last.y) * camera.scale >= 5) sampled.push(end)
+  }
+  paint()
+}
 function down(event: PointerEvent) {
-  if (drag || manipulation || !app || !host.value) return
+  if (stroke || drag || manipulation || !app || !host.value) return
   if (![0, 1, 2].includes(event.button)) return
   event.preventDefault(); host.value.focus(); host.value.setPointerCapture(event.pointerId)
   const screen = point(event), at = toWorld(screen, camera)
+  if (event.button === 0 && props.tool === 'walls' && props.master && props.layer === 'fundo') {
+    if (!props.locked) beginWall(event.pointerId, at)
+    return
+  }
+  if (event.button === 0 && props.tool === 'select' && props.layer === 'geral' && !props.locked && !hitToken(at)) {
+    const opening = hitBarrier(props.scene.barriers.filter(canInteract), at, 8 / camera.scale, true)
+    if (opening && (!props.scene.fog || tokenPointVisible(at, props.scene.fog.view))) {
+      emit('wall', { action: 'toggle', id: opening.id, open: opening.open })
+      return
+    }
+  }
   if (event.button === 2) {
     rightClick = { x: event.clientX, y: event.clientY, time: performance.now() }
     const hit = hitToken(at)
@@ -396,10 +457,15 @@ function down(event: PointerEvent) {
   paint()
 }
 function move(event: PointerEvent) {
+  if (stroke) {
+    if (stroke.pointer === event.pointerId) updateWall(toWorld(point(event), camera))
+    return
+  }
   if(host.value&&!drag&&!manipulation){
     const selected=selectedImage(),at=toWorld(point(event),camera)
     const handle=selected&&!props.locked?handleAt(selected,at):-1
-    host.value.style.cursor=handle===4?'grab':handle>=0?'crosshair':''
+    const overOpening = props.tool === 'select' && hitBarrier(props.scene.barriers.filter(canInteract), at, 8 / camera.scale, true)
+    host.value.style.cursor = props.tool === 'walls' ? 'crosshair' : overOpening ? 'pointer' : handle===4?'grab':handle>=0?'crosshair':''
   }
   if(manipulation){
     if(manipulation.pointer!==event.pointerId)return
@@ -422,7 +488,10 @@ function move(event: PointerEvent) {
     const worldPoint = toWorld(at, camera),token=drag.token!
     if(Math.hypot(worldPoint.x-drag.start.x,worldPoint.y-drag.start.y)*camera.scale>=3)drag.moved=true
     if(drag.moved)drag.size=minimumTokenSize(tokenBounds(token,props.scene.cell_size,token.token_url?tokenTextures.get(token.token_url):undefined),props.scene.cell_size,props.scene.grid_type)
-    drag.position = tokenPosition({ x: worldPoint.x - drag.offset!.x, y: worldPoint.y - drag.offset!.y }, props.scene.cell_size, props.scene.snap, props.scene.width, props.scene.height, props.scene.grid_type,drag.size??token)
+    const target = tokenPosition({ x: worldPoint.x - drag.offset!.x, y: worldPoint.y - drag.offset!.y }, props.scene.cell_size, props.scene.snap, props.scene.width, props.scene.height, props.scene.grid_type,drag.size??token)
+    const size = drag.size ?? token
+    const radius = Math.min(size.width ?? props.scene.cell_size, size.height ?? props.scene.cell_size) / 2
+    if (token.layer !== 'geral' || !blocksMove(props.scene.barriers, token, target, radius)) drag.position = target
   }
   paint()
 }
@@ -434,6 +503,19 @@ function updateManipulation(free:boolean){
   paint()
 }
 function up(event: PointerEvent) {
+  if (stroke) {
+    if (stroke.pointer !== event.pointerId) return
+    if (event.type !== 'pointercancel' && !props.locked) {
+      updateWall(toWorld(point(event), camera))
+      const { original, preview } = stroke
+      if (original && JSON.stringify(original.points) !== JSON.stringify(preview.points)) {
+        emit('wall', { action: 'edit', id: original.id, barrier: preview })
+      } else if (!original && preview.points.length > 1) emit('wall', { action: 'create', barrier: preview })
+    }
+    stroke = undefined
+    paint()
+    return
+  }
   if(manipulation){if(manipulation.pointer!==event.pointerId)return;const m=manipulation;manipulation=undefined;if(host.value?.hasPointerCapture(event.pointerId))host.value.releasePointerCapture(event.pointerId);if(event.type!=='pointercancel'){if(m.id.startsWith('token:')){if(m.handle===4)emit('rotate',m.id.slice(6),m.preview.rotation??0,m.free);else emit('resize',m.id.slice(6),m.preview)}else emit('transform',m.id,m.preview)};paint();return}
   if (!drag || drag.pointer !== event.pointerId) return
   if(drag.mode==='measure')ruler=undefined
@@ -451,7 +533,7 @@ function up(event: PointerEvent) {
   if(event.type!=='pointercancel'&&(finished.mode==='object'||finished.mode==='background')&&finished.rect&&finished.position&&(Math.abs(finished.rect.x-finished.position.x)>0.5||Math.abs(finished.rect.y-finished.position.y)>0.5))emit('transform',finished.object?.id||'background',{...finished.rect,...finished.position})
   paint()
 }
-function wheel(event: WheelEvent) { event.preventDefault(); if (!drag && !manipulation) { camera = zoomAt(camera, point(event), camera.scale * Math.exp(-event.deltaY * 0.001)); emit('zoom', Math.round(camera.scale * 100)); paint() } }
+function wheel(event: WheelEvent) { event.preventDefault(); if (!stroke && !drag && !manipulation) { camera = zoomAt(camera, point(event), camera.scale * Math.exp(-event.deltaY * 0.001)); emit('zoom', Math.round(camera.scale * 100)); paint() } }
 function zoomBy(factor: number) { if (!host.value) return; camera = zoomAt(camera, { x: host.value.clientWidth / 2, y: host.value.clientHeight / 2 }, camera.scale * factor); emit('zoom', Math.round(camera.scale * 100)); paint() }
 function center() {
   if (!host.value) return
@@ -464,6 +546,11 @@ function keyboard(event: KeyboardEvent) {
   if(event.key==='Alt'&&drag?.mode==='measure'){event.preventDefault();updateRuler(drag.start,drag.position??drag.start,event.altKey);paint();return}
   if(event.key==='Alt'&&manipulation){event.preventDefault();updateManipulation(event.altKey);return}
   if(event.type==='keyup')return
+  if (props.tool === 'walls') {
+    if (event.key === 'Escape') { stroke = undefined; emit('pickWall', ''); paint() }
+    if (event.key === 'Delete' && props.wallId && !props.locked) emit('wall', {action:'remove', id:props.wallId})
+    return
+  }
   if(event.key==='Delete'){
     if(event.repeat||event.ctrlKey||event.metaKey||event.altKey||!props.master||props.locked||drag||manipulation||props.tool!=='select')return
     const token=props.tokens.find(t=>t.id===props.selected&&t.layer===props.layer)
@@ -498,9 +585,9 @@ watch(() => props.scene.grid_type, () => {
   app.stage.addChild(world)
   paint()
 }, {flush:'post'})
-watch(() => [props.tokens, props.objects, props.scene, props.selected,props.layer,props.highlightSight], paint, { deep: true })
+watch(() => [props.tokens, props.objects, props.scene, props.selected,props.layer,props.highlightSight,props.wallId], paint, { deep: true })
 watch([()=>props.scene.width,()=>props.scene.height],()=>{manipulation=undefined;drag=undefined;center()})
-watch(() => [props.tool,props.layer], () => { manipulation=undefined;drag = undefined; paint() })
+watch(() => [props.tool,props.layer,props.wallOptions.brush], () => { stroke=undefined; manipulation=undefined;drag = undefined; paint() })
 onMounted(async () => {
   document.addEventListener('contextmenu', preventBrowserMenu, true)
   document.addEventListener('pointerdown', resetRightClick, true)

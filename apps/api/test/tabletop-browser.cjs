@@ -48,6 +48,48 @@ async function screenshotHasColor(page,buffer,color,tolerance=0){
     return false
   },{bytes:[...buffer],color,tolerance})
 }
+async function checkPlayerOpenings() {
+  const post = async (path, data) => {
+    const response = await fetch(`http://127.0.0.1:3104/campaigns/${campaignId}/tabletop/${path}`, {
+      method:'POST',headers:{Cookie:`vtt_session=${ownerToken}`,'Content-Type':'application/json'},body:JSON.stringify(data),
+    })
+    const result=await response.json()
+    assert.equal(response.status,201,JSON.stringify(result))
+    return result
+  }
+  const scene=await post('scenes',{name:'Teste de aberturas',width:512,height:384,cell_size:64,battle_fog:true})
+  await post(`scenes/${scene.id}/activate`,{})
+  const token=await post('tokens',{name:'Vigia',owner_id:playerId,x:160,y:160,color:'#a47ae2'})
+  await db.query('UPDATE tabletop_tokens SET settings=$1 WHERE id=$2',[
+    {vision:{enabled:true,bright:12,dim:6,dark:0,angle:360}},token.id])
+  const barrier={kind:'door',points:[{x:256,y:128},{x:256,y:256}],interactive:true,transparent:false}
+  await post('barriers',{action:'create',sceneId:scene.id,barrier})
+  const guest=await contextFor(playerToken)
+  const client=await guest.newPage()
+  await client.goto(`http://127.0.0.1:9014/mesas/${campaignId}`)
+  const fog=client.locator('.board-fog')
+  await fog.waitFor({state:'visible'})
+  const rect=await client.locator('.pixi-board').boundingBox()
+  const x=rect.x+rect.width/2, y=rect.y+rect.height/2
+  const behind=()=>fog.evaluate(canvas=>canvas.getContext('2d').getImageData(canvas.width/2+60,canvas.height/2-32,1,1).data[3])
+  assert.equal(await behind(),255,'Porta fechada esconde o outro lado')
+  await client.mouse.click(x-2,y)
+  await until(async()=> (await snapshot()).scene.barriers[0].open && await behind()===0)
+  await client.mouse.click(x-2,y)
+  await until(async()=> !(await snapshot()).scene.barriers[0].open && await behind()>100 && await behind()<200)
+  const id=(await snapshot()).scene.barriers[0].id
+  await post('barriers',{action:'edit',sceneId:scene.id,id,barrier:{...barrier,kind:'window'}})
+  await until(async()=>await behind()===0)
+  await client.mouse.click(x,y)
+  await until(async()=> (await snapshot()).scene.barriers[0].open)
+  await client.mouse.move(x-96,y-32)
+  await client.mouse.down()
+  await client.mouse.move(x+32,y-32,{steps:8})
+  await client.mouse.up()
+  await until(async()=> (await snapshot()).tokens[0].x===288)
+  await guest.close()
+}
+
 async function main() {
   storageRoot = await mkdtemp('/tmp/vtt-browser-storage-')
   const apiLogs=start(process.execPath,['dist/main.js'],{cwd:path.join(root,'apps/api'),env:{...process.env,PORT:'3104',STORAGE_ROOT:storageRoot,WEB_ORIGIN:'http://127.0.0.1:9014'}})
@@ -73,6 +115,43 @@ async function main() {
   await page.waitForURL(`**/mesas/${campaignId}`)
   await page.locator('.pixi-board canvas').waitFor()
   assert.equal(await page.locator('.scene-empty').count(),0)
+  const wallTool=page.getByRole('button',{name:'Paredes, portas e janelas',exact:true})
+  await wallTool.click()
+  const wallPanel=page.locator('.wall-tools')
+  await wallPanel.waitFor()
+  assert.equal(await page.getByLabel('Camada de edição',{exact:true}).inputValue(),'Fundo')
+  const mapArea=await page.locator('.pixi-board').boundingBox()
+  const wallX=mapArea.x+mapArea.width/2, wallY=mapArea.y+mapArea.height/2
+  async function drawWall(x,y,dx,dy) {
+    await page.mouse.move(x,y)
+    await page.mouse.down()
+    await page.mouse.move(x+dx,y+dy,{steps:8})
+    await page.mouse.up()
+  }
+  await wallPanel.getByRole('button',{name:'Porta',exact:true}).click()
+  await wallPanel.getByLabel('Permitida interação').check()
+  await wallPanel.getByLabel('Permitir visão').check()
+  await drawWall(wallX,wallY-32,0,64)
+  await until(async()=> (await snapshot()).scene.barriers.length===1)
+  const builtDoor=(await snapshot()).scene.barriers[0]
+  assert.ok(builtDoor.interactive && builtDoor.transparent && builtDoor.kind==='door')
+  await wallPanel.getByRole('button',{name:'Editar',exact:true}).click()
+  await page.mouse.click(wallX,wallY)
+  await wallPanel.getByRole('button',{name:'Abrir porta'}).click()
+  await until(async()=> (await snapshot()).scene.barriers[0].open)
+  await wallPanel.getByRole('button',{name:'Excluir estrutura'}).click()
+  await until(async()=> (await snapshot()).scene.barriers.length===0)
+  await wallPanel.getByRole('button',{name:'Retângulo'}).click()
+  await wallPanel.getByRole('button',{name:'Parede',exact:true}).click()
+  await drawWall(wallX-80,wallY-60,160,120)
+  await until(async()=> (await snapshot()).scene.barriers[0]?.points.length===5)
+  await wallPanel.getByRole('button',{name:'Editar',exact:true}).click()
+  await page.mouse.click(wallX-80,wallY)
+  await wallPanel.getByRole('button',{name:'Excluir estrutura'}).click()
+  await until(async()=> (await snapshot()).scene.barriers.length===0)
+  await wallPanel.getByRole('button',{name:'Linha',exact:true}).click()
+  await wallPanel.getByRole('button',{name:'Concluir e voltar à camada Geral'}).click()
+  assert.equal(await page.getByLabel('Camada de edição',{exact:true}).inputValue(),'Geral')
   await page.getByRole('button',{name:'Novo personagem',exact:true}).click()
   await page.getByRole('heading',{name:'Novo personagem',exact:true}).waitFor()
   assert.equal(await page.getByRole('tab',{name:'Cartão de visita',exact:true}).getAttribute('aria-selected'),'true')
@@ -358,6 +437,7 @@ async function main() {
   // A second session must receive the persisted messages and be able to move its own token.
   const playerContext=await contextFor(playerToken), playerPage=await playerContext.newPage()
   await playerPage.goto(`http://127.0.0.1:9014/mesas/${campaignId}`)
+  assert.equal(await playerPage.getByRole('button',{name:'Paredes, portas e janelas'}).count(),0)
   await playerPage.locator('.board-fog').waitFor({state:'visible'})
   assert.ok(await playerPage.locator('.board-fog').evaluate(canvas => {
     const pixels = canvas.getContext('2d').getImageData(Math.round(canvas.width/4), Math.round(canvas.height/2),1,1)
@@ -738,6 +818,7 @@ async function main() {
   assert.equal(await messages.count(),50)
   assert.ok(await chat.evaluate(el=>Math.abs(el.scrollHeight-el.clientHeight-el.scrollTop)<2))
 
+  await checkPlayerOpenings()
   assert.deepEqual(errors,[])
   console.log('PASS navegador: dashboard → mesa, renderização PixiJS, propriedades, barras vinculadas, auras, condições, imagem e névoa do token, tokens pequenos ampliados ao grid na colocação e no arraste, giro de 15 graus/Alt livre, alças de tokens com tamanho proporcional/Alt, rotação persistida e marcador colorido com inicial, PNG transparente e nome com cor verificados por pixels, personagens de campanha com Aparência/Token separados, criação sem presença automática, arraste para cenário vazio e remoção sem perder cadastro, edição e pop-up mobile, movimento por teclado e arraste real, chat/dados compartilhados, dados 3D e áudio, paginação de chat com posição preservada, duas sessões, pastas com criação/renomeação, recolhimento, movimentação e persistência após reload, exclusão de pasta mantendo o cenário, troca direta Quadrado/Hexagonal com comparação de pixels, com e sem imagem e após reload em Hexagonal, tipos Quadrado/Hexagonal/Nenhum, bloqueio e reativação dos controles de aparência sem perda de valores, cor e opacidade do grid persistidas, campo/barra de opacidade sincronizados, configuração, persistência após reload e layout mobile sem overflow, criação/escala de cenários, upload e renderização de imagem, ativação compartilhada, pop-ups, duplo clique no fundo e nos objetos, alças proporcionais ao grid em objetos e fundo, Alt para tamanho livre, exclusão pelo modal e Delete em objeto/token sem interferir em campos de edição, rotação, ângulo persistido após reload e confirmado no pop-up, camada Mestre privada, dimensões por quadrados/pixels e ajuste conjunto do cenário ao tamanho da imagem.')
 }

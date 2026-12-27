@@ -75,6 +75,39 @@ async function main(){
   await request(`${base}/scenes/${filed.id}/remove`,201,{})
   await request(`${base}/folders/${folderB.id}/remove`,201,{})
   const token=await request(`${base}/tokens`,201,{name:'Guardião',color:'#aa55ee',owner_id:owner,x:64,y:64})
+  const wallsPath=`${base}/barriers`
+  const structure={kind:'wall',points:[{x:128,y:64},{x:128,y:128}],interactive:false,transparent:false}
+  const build={action:'create',sceneId:first,barrier:structure}
+  await request(wallsPath,403,build,1)
+  await request(wallsPath,400,{...build,barrier:{...structure,points:[]}})
+  await request(wallsPath,201,build)
+  const wallId=(await request(base,200)).scene.barriers[0].id
+  await request(wallsPath,201,{...build,action:'edit',id:wallId,barrier:{...structure,points:[{x:600,y:100},{x:600,y:300}]}})
+  await request(`${base}/scenes/${first}/settings`,400,{width:512,height:512,cell_size:64,snap:true})
+  await request(wallsPath,201,{...build,action:'edit',id:wallId})
+  const modify={action:'edit',sceneId:first,id:wallId}
+  const toggle={action:'toggle',sceneId:first,id:wallId,open:false}
+  const walker=await request(`${base}/tokens`,201,{name:'Viajante',color:'#aa55ee',owner_id:player,x:96,y:96})
+  const travel=`${base}/tokens/${walker.id}/move`
+  await request(travel,400,{x:480,y:96},1)
+  await request(wallsPath,403,{...modify,barrier:structure},1)
+  await request(wallsPath,201,{...modify,barrier:{...structure,kind:'door'}})
+  await request(wallsPath,403,toggle,1)
+  await request(wallsPath,201,{...modify,barrier:{...structure,kind:'door',interactive:true,transparent:true}})
+  await request(travel,400,{x:160,y:96},1)
+  await request(wallsPath,201,toggle,1)
+  await request(wallsPath,409,toggle,1)
+  await request(travel,201,{x:480,y:96},1)
+  await request(wallsPath,403,{...toggle,open:true},1)
+  await request(wallsPath,201,{...toggle,open:true})
+  await request(wallsPath,201,{...modify,barrier:{...structure,kind:'window',interactive:true}})
+  await request(travel,201,{x:160,y:96},1)
+  await request(travel,400,{x:96,y:96},1)
+  await request(wallsPath,201,toggle,1)
+  await request(travel,201,{x:96,y:96},1)
+  await request(wallsPath,403,{...modify,action:'remove'},1)
+  await request(wallsPath,201,{...modify,action:'remove'})
+  await request(`${base}/tokens/${walker.id}/remove`,201,{})
   assert.equal(initial.scene.battle_fog,false)
   const fogSettings={cell_size:64,snap:true,battle_fog:true}
   const fogPath=`${base}/scenes/${first}/settings`

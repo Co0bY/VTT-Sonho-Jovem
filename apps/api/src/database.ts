@@ -190,6 +190,7 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
       await client.query(`
         ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS width integer NOT NULL DEFAULT 3200 CHECK(width BETWEEN 128 AND 16384);
         ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS height integer NOT NULL DEFAULT 2200 CHECK(height BETWEEN 128 AND 16384);
+        ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS barriers jsonb NOT NULL DEFAULT '[]'::jsonb;
         ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS battle_fog boolean NOT NULL DEFAULT false;
         ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS ambient_light text NOT NULL DEFAULT 'dark'
           CHECK (ambient_light IN ('bright','dim','dark'));
@@ -237,6 +238,13 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
           IF NOT FOUND THEN RETURN NULL; END IF;
           rect:=scene.background_transform;
           IF EXISTS(SELECT 1 FROM tabletop_tokens WHERE scene_id=scene.id AND (x<0 OR y<0 OR x>scene.width OR y>scene.height OR (width IS NOT NULL AND (x-width/2<0 OR y-height/2<0 OR x+width/2>scene.width OR y+height/2>scene.height))))
+            OR EXISTS(
+              SELECT 1 FROM jsonb_array_elements(scene.barriers) b,
+                LATERAL jsonb_array_elements(b->'points') p
+              WHERE (p->>'x')::float > scene.width OR (p->>'y')::float > scene.height
+                OR (b->>'kind'='door' AND (b->>'open')::boolean AND (
+                  (b#>>'{points,0,x}')::float + (b#>>'{points,0,y}')::float - (p->>'y')::float > scene.width
+                  OR (b#>>'{points,0,y}')::float + (p->>'x')::float - (b#>>'{points,0,x}')::float > scene.height)))
             OR EXISTS(SELECT 1 FROM tabletop_objects WHERE scene_id=scene.id AND (x<0 OR y<0 OR x+width>scene.width OR y+height>scene.height))
             OR (rect IS NOT NULL AND ((rect->>'x')::float<0 OR (rect->>'y')::float<0 OR (rect->>'width')::float<8 OR (rect->>'height')::float<8
               OR (rect->>'x')::float+(rect->>'width')::float>scene.width OR (rect->>'y')::float+(rect->>'height')::float>scene.height)) THEN
