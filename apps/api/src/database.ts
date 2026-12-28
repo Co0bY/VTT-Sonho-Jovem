@@ -19,6 +19,8 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
           id uuid PRIMARY KEY, name varchar(80) NOT NULL, email varchar(254) UNIQUE NOT NULL,
           password_hash text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
         );
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS ruler_color text NOT NULL DEFAULT '#e5be75'
+          CHECK (ruler_color ~ '^#[0-9a-f]{6}$');
         ALTER TABLE users ADD COLUMN IF NOT EXISTS is_system boolean NOT NULL DEFAULT false;
         CREATE TABLE IF NOT EXISTS sessions (
           token_hash text PRIMARY KEY, user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

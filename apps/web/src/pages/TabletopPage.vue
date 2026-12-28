@@ -269,6 +269,13 @@ function openTokenProperties(tokenId: string) {
   error.value = ''
   tokenPropertiesId.value = tokenId
 }
+async function saveRulerColor(event: Event) {
+  const input = event.target as HTMLInputElement
+  const color = input.value
+  if (!state.value || color === state.value.user.ruler_color) return
+  const saved = await action(async () => { await api('preferences/ruler-color', { color }) })
+  if (!saved && state.value) input.value = state.value.user.ruler_color
+}
 function changeWardrobe(characterId: string, data: FormData) {
   return action(async () => { await api(`${endpoint}/characters/${characterId}/wardrobe`, data) })
 }
@@ -334,11 +341,14 @@ onBeforeUnmount(() => {
     <template v-else>
       <div v-if="error || networkError" class="table-error" role="alert">{{ error || networkError }} <button @click="error = ''; networkError = ''" aria-label="Fechar mensagem">×</button></div>
       <div class="table-workspace" :class="{ 'panel-hidden': !sidebar }">
-        <nav class="table-tools" aria-label="Ferramentas da mesa"><div class="tool-group"><button :class="{ active: tool === 'select' }" :aria-pressed="tool === 'select'" title="Selecionar e mover tokens" aria-label="Selecionar e mover tokens" @click="tool = 'select'">↖</button><button :class="{ active: tool === 'pan' }" :aria-pressed="tool === 'pan'" title="Mover câmera" aria-label="Mover câmera" @click="tool = 'pan'">✥</button><button :class="{ active: tool === 'measure' }" :aria-pressed="tool === 'measure'" title="Medir distância" aria-label="Medir distância" @click="tool = 'measure'">↔</button></div><div class="tool-group"><button v-if="master" aria-label="Paredes, portas e janelas" title="Paredes, portas e janelas" :aria-pressed="tool === 'walls'" :class="{active:tool === 'walls'}" @click="toggleWalls">
+        <nav class="table-tools" aria-label="Ferramentas da mesa"><div class="tool-group"><button :class="{ active: tool === 'select' }" :aria-pressed="tool === 'select'" title="Selecionar e mover tokens" aria-label="Selecionar e mover tokens" @click="tool = 'select'">↖</button><button :class="{ active: tool === 'pan' }" :aria-pressed="tool === 'pan'" title="Mover câmera" aria-label="Mover câmera" @click="tool = 'pan'">✥</button><button :class="{ active: tool === 'measure' }" :aria-pressed="tool === 'measure'" title="Medir distância" aria-label="Medir distância" @click="tool = 'measure'">↔</button>
+          <input v-if="tool === 'measure'" type="color" class="ruler-color" aria-label="Cor da régua"
+            title="Cor da sua régua" :value="state.user.ruler_color" :disabled="busy" @change="saveRulerColor">
+        </div><div class="tool-group"><button v-if="master" aria-label="Paredes, portas e janelas" title="Paredes, portas e janelas" :aria-pressed="tool === 'walls'" :class="{active:tool === 'walls'}" @click="toggleWalls">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20M2 15h20M8 4v5m8-5v5m-4 0v6m-4 0v5m8-5v5"/></svg>
         </button><button v-if="master" title="Novo personagem" aria-label="Novo personagem" @click="openPanel('characters'); openCharacter()">+</button><button title="Configurar cenário" aria-label="Configurar cenário" @click="openPanel('settings')">▦</button><button title="Centralizar cenário" aria-label="Centralizar cenário" @click="board?.center()"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M7 12h10m-5-5v10" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button></div><span class="tools-bottom">SJ</span></nav>
         <section class="table-scene" aria-label="Área de jogo"><div v-if="master" class="layer-picker"><label for="active-layer">Camada de edição</label><FilterSelect id="active-layer" aria-label="Camada de edição" v-model="editingLayer" :options="editingLayers" compact /></div><div class="scene-caption"><span class="scene-dot"></span> {{ state.scene.name }} <span class="scene-dimensions">{{ Math.ceil(state.scene.width / state.scene.cell_size) }} × {{ Math.ceil(state.scene.height / state.scene.cell_size) }} células · {{ state.scene.snap && state.scene.grid_type !== 'none' ? 'Encaixe ativo' : 'Movimento livre' }}</span></div>
-          <TabletopBoard :wall-options="wallOptions" :wall-id="wallId" @pick-wall="pickWall" @wall="changeWall" :key="state.scene.id" ref="board" :scene="state.scene" :tokens="state.tokens" :objects="state.objects" :layer="master ? editingLayer : 'geral'" :user-id="state.user.id" :master="master" :tool="tool" :selected="selected" :locked="busy" @move="moveToken" @resize="resizeToken" @rotate="rotateToken" @select="selected = $event" @properties="openTokenProperties" @zoom="zoom = $event" @transform="transformImage" @edit="editImage" @remove="removeSelected" @place="placeCharacter" />
+          <TabletopBoard :ruler-color="state.user.ruler_color" :wall-options="wallOptions" :wall-id="wallId" @pick-wall="pickWall" @wall="changeWall" :key="state.scene.id" ref="board" :scene="state.scene" :tokens="state.tokens" :objects="state.objects" :layer="master ? editingLayer : 'geral'" :user-id="state.user.id" :master="master" :tool="tool" :selected="selected" :locked="busy" @move="moveToken" @resize="resizeToken" @rotate="rotateToken" @select="selected = $event" @properties="openTokenProperties" @zoom="zoom = $event" @transform="transformImage" @edit="editImage" @remove="removeSelected" @place="placeCharacter" />
           <div v-if="selectedToken" class="selection-info">
             <span aria-hidden="true" :style="{ background: selectedToken.color }"></span>
             <strong>{{ selectedToken.name }}</strong>

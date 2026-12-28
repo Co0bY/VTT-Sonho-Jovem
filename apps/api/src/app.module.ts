@@ -55,9 +55,9 @@ class Accounts {
     if (++entry.count > 30) throw new HttpException('Muitas tentativas. Aguarde 15 minutos.', 429)
   }
   async user(req: Request) {
-    const result = await this.db.pool.query(`SELECT u.id, u.name, u.email FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND NOT u.is_system`, [digest(sessionToken(req))])
+    const result = await this.db.pool.query(`SELECT u.id, u.name, u.email, u.ruler_color FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND NOT u.is_system`, [digest(sessionToken(req))])
     if (!result.rows[0]) throw new UnauthorizedException('Entre na sua conta para continuar.')
-    return result.rows[0] as { id: string; name: string; email: string }
+    return result.rows[0] as { id: string; name: string; email: string; ruler_color: string }
   }
   async session(userId: string, res: Response) {
     const token = randomBytes(32).toString('hex')
@@ -70,6 +70,16 @@ class Accounts {
 class ApiController {
   constructor(private readonly accounts: Accounts, private readonly db: Database, private readonly mailer: Mailer, private readonly scenes: Scenes, private readonly storage: Storage, private readonly characters:Characters, private readonly sheetModels: SheetModels) {}
   @Get('health') async health() { await this.db.pool.query('SELECT 1'); return { status: 'ok', database: 'up' } }
+  @Post('preferences/ruler-color')
+  async rulerColor(@Req() req: Request, @Body() body: { color?: unknown }) {
+    this.accounts.mutation(req)
+    const user = await this.accounts.user(req)
+    if (typeof body?.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(body.color))
+      throw new BadRequestException('Escolha uma cor válida para a régua.')
+    const color = body.color.toLowerCase()
+    await this.db.pool.query('UPDATE users SET ruler_color=$1 WHERE id=$2', [color, user.id])
+    return { color }
+  }
   @Get('auth/me') async me(@Req() req: Request, @Res({ passthrough: true }) res: Response) { res.setHeader('Cache-Control', 'no-store'); return this.accounts.user(req) }
   @Get('modelos-ficha') async listSheetModels(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     res.setHeader('Cache-Control', 'no-store')
