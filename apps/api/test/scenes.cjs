@@ -82,6 +82,20 @@ async function main(){
   await request(wallsPath,400,{...build,barrier:{...structure,points:[]}})
   await request(wallsPath,201,build)
   const wallId=(await request(base,200)).scene.barriers[0].id
+  const erase={action:'erase',sceneId:first,path:[{x:128,y:96}],radius:10,partial:true}
+  await request(wallsPath,403,erase,1)
+  await request(wallsPath,400,{...erase,path:[]})
+  await request(wallsPath,201,erase)
+  const cut=(await request(base,200)).scene
+  assert.equal(cut.barriers.length,2)
+  assert.equal(cut.barriers[0].points[1].y,86)
+  assert.equal(cut.barriers[1].points[0].y,106)
+  assert.equal((await request(base,200,undefined,1)).scene.undoBarrier,undefined)
+  const undo={action:'undo',sceneId:first,id:cut.undoBarrier}
+  await request(wallsPath,403,undo,1)
+  await request(wallsPath,201,undo)
+  await request(wallsPath,409,undo)
+  assert.equal((await request(base,200)).scene.barriers[0].id,wallId)
   await request(wallsPath,201,{...build,action:'edit',id:wallId,barrier:{...structure,points:[{x:600,y:100},{x:600,y:300}]}})
   await request(`${base}/scenes/${first}/settings`,400,{width:512,height:512,cell_size:64,snap:true})
   await request(wallsPath,201,{...build,action:'edit',id:wallId})
@@ -97,6 +111,20 @@ async function main(){
   await request(travel,400,{x:160,y:96},1)
   await request(wallsPath,201,toggle,1)
   await request(wallsPath,409,toggle,1)
+  const undoLast=async()=>request(wallsPath,201,{action:'undo',sceneId:first,id:(await request(base,200)).scene.undoBarrier})
+  await undoLast()
+  const reverted=(await request(base,200)).scene.barriers[0]
+  assert.ok(reverted.open && !reverted.interactive && !reverted.transparent,'A interação do jogador persiste ao desfazer a edição')
+  await request(wallsPath,201,{...modify,barrier:{...structure,kind:'door',interactive:true,transparent:true}})
+  await request(wallsPath,201,{...build,barrier:{...structure,points:[{x:192,y:64},{x:192,y:128}]}})
+  await request(wallsPath,201,{...erase,partial:false,path:[{x:128,y:96},{x:192,y:96}]})
+  assert.equal((await request(base,200)).scene.barriers.length,0)
+  await undoLast()
+  const restoredWalls=(await request(base,200)).scene.barriers
+  assert.equal(restoredWalls.length,2)
+  assert.ok(restoredWalls[0].open && restoredWalls[0].id===wallId && restoredWalls[1].kind==='wall')
+  await undoLast()
+  assert.equal((await request(base,200)).scene.barriers.length,1)
   await request(travel,201,{x:480,y:96},1)
   await request(wallsPath,403,{...toggle,open:true},1)
   await request(wallsPath,201,{...toggle,open:true})

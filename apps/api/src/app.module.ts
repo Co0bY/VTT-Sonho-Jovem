@@ -278,7 +278,7 @@ class ApiController {
         token_url: token_file ? `/api/campaigns/${id}/tabletop/characters/${token.character_id}/images/token/${token_file}` : null,
       }
     })
-    return { characters:characters.rows.map(character=>this.characters.present(character, { editable: access.master || character.owner_id === access.user.id, master: access.master })), character_folders:characterFolders.rows, folders:folders.rows, campaign: access.campaign, user: access.user, role: access.master ? 'mestre' : 'jogador', scene: { ...this.scenes.present(access.scene), barriers:access.scene.barriers, fog }, scenes: sceneList.rows.map(scene => this.scenes.present(scene)), tokens: visibleTokens, objects: objects.rows.map(object=>({...object,image_url:`/api/campaigns/${id}/tabletop/objects/${object.id}/image`})), ...chat, members: members.rows }
+    return { characters:characters.rows.map(character=>this.characters.present(character, { editable: access.master || character.owner_id === access.user.id, master: access.master })), character_folders:characterFolders.rows, folders:folders.rows, campaign: access.campaign, user: access.user, role: access.master ? 'mestre' : 'jogador', scene: { ...this.scenes.present(access.scene), barriers:access.scene.barriers, undoBarrier: access.master ? access.scene.barrier_undo.at(-1)?.id : undefined, fog }, scenes: sceneList.rows.map(scene => this.scenes.present(scene)), tokens: visibleTokens, objects: objects.rows.map(object=>({...object,image_url:`/api/campaigns/${id}/tabletop/objects/${object.id}/image`})), ...chat, members: members.rows }
   }
   @Post('campaigns/:id/tabletop/settings') async tableSettings(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() req: Request) {
     this.accounts.mutation(req)

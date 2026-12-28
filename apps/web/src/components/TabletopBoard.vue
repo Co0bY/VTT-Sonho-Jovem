@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { Application, Container, Graphics, Text, Texture, Sprite } from 'pixi.js'
+import { eraseAt } from '../../../api/src/eraser'
 import { clippedSector } from '../tabletop/wall-vision'
 import { drawBarrier, hitBarrier, shape, type Barrier, type WallOptions, type WallAction } from '../tabletop/barriers'
 import { blocksMove, inReach, type Segment } from '../../../api/src/barrier-geometry'
@@ -249,11 +250,15 @@ function paint() {
     grid.stroke({ color: props.scene.grid_color, width: 1, alpha: props.scene.grid_opacity }); world.addChild(grid)
   }
   const structures = new Graphics()
-  for (const barrier of props.scene.barriers) {
+  for (const barrier of erasing?.preview ?? props.scene.barriers) {
     if (stroke?.original?.id === barrier.id) continue
     drawBarrier(structures, barrier, camera.scale, barrier.id === props.wallId, canInteract(barrier))
   }
   if (stroke) drawBarrier(structures, stroke.preview, camera.scale, true, false)
+  if (eraserCursor && props.tool === 'walls' && props.wallOptions.brush === 'eraser') {
+    structures.circle(eraserCursor.x, eraserCursor.y, eraserRadius())
+      .fill({ color: 0xff789e, alpha: .22 }).stroke({ color: 0xffafc7, width: 1.5 / camera.scale })
+  }
   world.addChild(structures)
   drawObjects('geral');drawTokens('geral');drawObjects('mestre');drawTokens('mestre')
   drawHandles()
@@ -382,9 +387,48 @@ function wallPoint(at: Point) {
   const limit = (n: number, max: number) => Math.max(0, Math.min(max, Math.round(n / step) * step))
   return { x: limit(at.x, scene.width), y: limit(at.y, scene.height) }
 }
+let erasing: { pointer: number; partial: boolean; radius: number; path: Point[]; preview: Barrier[] } | undefined
+let eraserCursor: Point | undefined
+function eraserRadius() {
+  return props.wallOptions.partial ? props.scene.cell_size / 2 : Math.min(512, Math.max(1, 8 / camera.scale))
+}
+function eraseTo(at: Point) {
+  eraserCursor = at
+  const gesture = erasing
+  if (gesture) {
+    const { path, radius, partial } = gesture
+    const start = path.at(-1) ?? at
+    const distance = Math.hypot(at.x - start.x, at.y - start.y)
+    const steps = Math.min(512 - path.length, Math.max(1, Math.ceil(distance / (radius * .5))))
+    if (!path.length || distance > .01) {
+      for (let i = 1; i <= steps; i++) {
+        const sample = { x: start.x + (at.x - start.x) * i / steps, y: start.y + (at.y - start.y) * i / steps }
+        path.push(sample)
+        gesture.preview = eraseAt(gesture.preview, sample, radius, partial)
+      }
+    }
+  }
+  paint()
+}
+function cancelDrawing() {
+  if (!stroke && !erasing) return false
+  stroke = undefined
+  erasing = undefined
+  eraserCursor = undefined
+  paint()
+  return true
+}
+function leaveBoard() {
+  if (!erasing && eraserCursor) { eraserCursor = undefined; paint() }
+}
 function beginWall(pointer: number, at: Point) {
   const start = wallPoint(at)
   const { brush, kind, interactive, transparent } = props.wallOptions
+  if (brush === 'eraser') {
+    erasing = { pointer, partial: props.wallOptions.partial, radius: eraserRadius(), path: [], preview: props.scene.barriers }
+    eraseTo(at)
+    return
+  }
   if (brush === 'edit') {
     const original = hitBarrier(props.scene.barriers, at, 8 / camera.scale)
     emit('pickWall', original?.id ?? '')
@@ -410,7 +454,7 @@ function updateWall(at: Point) {
   paint()
 }
 function down(event: PointerEvent) {
-  if (stroke || drag || manipulation || !app || !host.value) return
+  if (stroke || erasing || drag || manipulation || !app || !host.value) return
   if (![0, 1, 2].includes(event.button)) return
   event.preventDefault(); host.value.focus(); host.value.setPointerCapture(event.pointerId)
   const screen = point(event), at = toWorld(screen, camera)
@@ -457,6 +501,10 @@ function down(event: PointerEvent) {
   paint()
 }
 function move(event: PointerEvent) {
+  if (!drag && props.tool === 'walls' && props.wallOptions.brush === 'eraser') {
+    if (!erasing || erasing.pointer === event.pointerId) eraseTo(toWorld(point(event), camera))
+    return
+  }
   if (stroke) {
     if (stroke.pointer === event.pointerId) updateWall(toWorld(point(event), camera))
     return
@@ -503,6 +551,17 @@ function updateManipulation(free:boolean){
   paint()
 }
 function up(event: PointerEvent) {
+  if (erasing) {
+    if (erasing.pointer !== event.pointerId) return
+    if (event.type !== 'pointercancel' && !props.locked) {
+      eraseTo(toWorld(point(event), camera))
+      const { path, radius, partial } = erasing
+      emit('wall', { action: 'erase', path, radius, partial })
+    }
+    erasing = undefined
+    paint()
+    return
+  }
   if (stroke) {
     if (stroke.pointer !== event.pointerId) return
     if (event.type !== 'pointercancel' && !props.locked) {
@@ -533,7 +592,7 @@ function up(event: PointerEvent) {
   if(event.type!=='pointercancel'&&(finished.mode==='object'||finished.mode==='background')&&finished.rect&&finished.position&&(Math.abs(finished.rect.x-finished.position.x)>0.5||Math.abs(finished.rect.y-finished.position.y)>0.5))emit('transform',finished.object?.id||'background',{...finished.rect,...finished.position})
   paint()
 }
-function wheel(event: WheelEvent) { event.preventDefault(); if (!stroke && !drag && !manipulation) { camera = zoomAt(camera, point(event), camera.scale * Math.exp(-event.deltaY * 0.001)); emit('zoom', Math.round(camera.scale * 100)); paint() } }
+function wheel(event: WheelEvent) { event.preventDefault(); if (!stroke && !erasing && !drag && !manipulation) { camera = zoomAt(camera, point(event), camera.scale * Math.exp(-event.deltaY * 0.001)); emit('zoom', Math.round(camera.scale * 100)); paint() } }
 function zoomBy(factor: number) { if (!host.value) return; camera = zoomAt(camera, { x: host.value.clientWidth / 2, y: host.value.clientHeight / 2 }, camera.scale * factor); emit('zoom', Math.round(camera.scale * 100)); paint() }
 function center() {
   if (!host.value) return
@@ -547,7 +606,7 @@ function keyboard(event: KeyboardEvent) {
   if(event.key==='Alt'&&manipulation){event.preventDefault();updateManipulation(event.altKey);return}
   if(event.type==='keyup')return
   if (props.tool === 'walls') {
-    if (event.key === 'Escape') { stroke = undefined; emit('pickWall', ''); paint() }
+    if (event.key === 'Escape') { cancelDrawing(); emit('pickWall', ''); paint() }
     if (event.key === 'Delete' && props.wallId && !props.locked) emit('wall', {action:'remove', id:props.wallId})
     return
   }
@@ -587,7 +646,7 @@ watch(() => props.scene.grid_type, () => {
 }, {flush:'post'})
 watch(() => [props.tokens, props.objects, props.scene, props.selected,props.layer,props.highlightSight,props.wallId], paint, { deep: true })
 watch([()=>props.scene.width,()=>props.scene.height],()=>{manipulation=undefined;drag=undefined;center()})
-watch(() => [props.tool,props.layer,props.wallOptions.brush], () => { stroke=undefined; manipulation=undefined;drag = undefined; paint() })
+watch(() => [props.tool,props.layer,props.wallOptions.brush,props.wallOptions.partial], () => { stroke=undefined; erasing=undefined; eraserCursor=undefined; manipulation=undefined;drag = undefined; paint() })
 onMounted(async () => {
   document.addEventListener('contextmenu', preventBrowserMenu, true)
   document.addEventListener('pointerdown', resetRightClick, true)
@@ -609,7 +668,7 @@ onMounted(async () => {
   } catch { failure.value = 'Não foi possível iniciar o cenário. Verifique se a aceleração gráfica do navegador está habilitada e recarregue a página.' }
 })
 onBeforeUnmount(() => { document.removeEventListener('contextmenu', preventBrowserMenu, true); document.removeEventListener('pointerdown', resetRightClick, true); disposed = true;tokenVersion++;tokenAbort?.abort(); backgroundVersion++; backgroundAbort?.abort();objectVersion++;objectAbort?.abort(); observer?.disconnect(); host.value?.removeEventListener('wheel', wheel); if (app) app.destroy(true, { children: true }); backgroundTexture?.destroy(true);for(const texture of objectTextures.values())texture.destroy(true);for(const texture of tokenTextures.values())texture.destroy(true) })
-defineExpose({ zoomBy, center, placementPoint, focus:()=>host.value?.focus() })
+defineExpose({ cancelDrawing, zoomBy, center, placementPoint, focus:()=>host.value?.focus() })
 </script>
-<template><div ref="host" class="pixi-board" :class="`tool-${tool}`" tabindex="0" role="application" aria-label="Cenário da mesa. Arraste para navegar, use a roda para zoom. Selecione um token e use as setas para movê-lo ou Delete para excluir. Imagens: cantos mantêm proporção no grid; Alt permite tamanho livre." @dragover="dragOver" @drop="dropCharacter" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up" @contextmenu.prevent @dblclick="doubleClick" @keydown="keyboard" @keyup="keyboard"><p v-if="failure" role="alert" class="board-failure">{{ failure }}</p><p v-if="backgroundLoading" class="background-status" role="status">Carregando imagem…</p><p v-if="tokenImageError" class="background-status" role="alert">{{ tokenImageError }}</p><p v-if="backgroundError" class="background-status" role="alert">{{ backgroundError }}</p></div><canvas ref="fog" class="board-fog" hidden aria-hidden="true"></canvas></template>
+<template><div ref="host" class="pixi-board" :class="`tool-${tool}`" tabindex="0" role="application" aria-label="Cenário da mesa. Arraste para navegar, use a roda para zoom. Selecione um token e use as setas para movê-lo ou Delete para excluir. Imagens: cantos mantêm proporção no grid; Alt permite tamanho livre." @dragover="dragOver" @drop="dropCharacter" @pointerdown="down" @pointermove="move" @pointerleave="leaveBoard" @pointerup="up" @pointercancel="up" @contextmenu.prevent @dblclick="doubleClick" @keydown="keyboard" @keyup="keyboard"><p v-if="failure" role="alert" class="board-failure">{{ failure }}</p><p v-if="backgroundLoading" class="background-status" role="status">Carregando imagem…</p><p v-if="tokenImageError" class="background-status" role="alert">{{ tokenImageError }}</p><p v-if="backgroundError" class="background-status" role="alert">{{ backgroundError }}</p></div><canvas ref="fog" class="board-fog" hidden aria-hidden="true"></canvas></template>
 <style scoped>.pixi-board{width:100%;height:100%;overflow:hidden;touch-action:none;outline:none;position:relative}.pixi-board:focus-visible{box-shadow:inset 0 0 0 2px #b48ce9}.pixi-board :deep(canvas){display:block}.board-fog{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.board-fog[hidden]{display:none}.tool-pan{cursor:grab}.tool-measure{cursor:crosshair}.board-failure{padding:40px;color:#ffd1d8;max-width:500px}.background-status{position:absolute;bottom:65px;left:20px;background:#2d203c;color:#e0caef;font-size:11px;padding:10px;border-radius:6px;z-index:2}</style>

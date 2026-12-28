@@ -38,7 +38,7 @@ const characterEditor = ref<InstanceType<typeof CharacterDialog>>()
 const editingLayer=ref<Layer>('geral'),objectName=ref(''),objectFile=ref<File>(),objectInput=ref<HTMLInputElement>()
 const transformTarget=ref<{id:string;name:string;rect:Rect;layer:Layer}|null>(null)
 const master = computed(() => state.value?.role === 'mestre')
-const wallOptions = ref<WallOptions>({ kind: 'wall', brush: 'line', interactive: false, transparent: false, snap: false })
+const wallOptions = ref<WallOptions>({ kind: 'wall', brush: 'line', partial: false, interactive: false, transparent: false, snap: false })
 const wallId = ref('')
 const selectedWall = computed(() => state.value?.scene.barriers?.find(w => w.id === wallId.value))
 function pickWall(id: string) {
@@ -63,9 +63,34 @@ function openPanel(name: string) {
   panel.value = name
   sidebar.value = true
 }
+let savingWall = false
+let queuedUndo = false
 async function changeWall(change: WallAction) {
+  if (busy.value) return
+  savingWall = true
   const ok = await action(async () => { await api(`${endpoint}/barriers`, { ...change, sceneId: state.value?.scene.id }) })
-  if (ok && change.action === 'remove') pickWall('')
+  savingWall = false
+  if (ok && ['remove','erase','undo'].includes(change.action)) pickWall('')
+  if (queuedUndo) {
+    queuedUndo = false
+    if (ok) undoWall()
+  }
+}
+function undoWall() {
+  if (!master.value || tool.value !== 'walls' || editingLayer.value !== 'fundo') return
+  if (board.value?.cancelDrawing()) return
+  if (savingWall) { queuedUndo = true; return }
+  const id = state.value?.scene.undoBarrier
+  if (id && !busy.value) void changeWall({ action: 'undo', id })
+}
+function wallShortcut(event: KeyboardEvent) {
+  if (!master.value || tool.value !== 'walls' || event.defaultPrevented || !(event.ctrlKey || event.metaKey)
+    || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'z') return
+  const target = event.target
+  if (target instanceof HTMLElement && target.closest('textarea,input:not([type=checkbox]),select,[contenteditable=true],[role=dialog]')) return
+  if (document.querySelector('.q-dialog')) return
+  event.preventDefault()
+  if (!event.repeat) undoWall()
 }
 const sharedCharacter = computed(() => !!characterTarget.value && !master.value && characterTarget.value.owner_id !== state.value?.user.id)
 const tokenPropertiesId = ref('')
@@ -285,11 +310,13 @@ onMounted(async () => {
   window.addEventListener('click',dismissDice,true)
   window.addEventListener('pointerdown',unlockDiceSound)
   window.addEventListener('keydown',unlockDiceSound)
+  window.addEventListener('keydown',wallShortcut)
   try { await refresh() } catch (e) { report(e) } finally { loading.value = false; if (!disposed && !accessDenied.value) timer = setTimeout(poll, 2000) } })
 onBeforeUnmount(() => {
   window.removeEventListener('click',dismissDice,true)
   window.removeEventListener('pointerdown',unlockDiceSound)
   window.removeEventListener('keydown',unlockDiceSound)
+  window.removeEventListener('keydown',wallShortcut)
   diceSound.close()
   disposed = true; abort.abort(); if (timer) clearTimeout(timer) })
 </script>
@@ -320,7 +347,7 @@ onBeforeUnmount(() => {
           <div class="scene-controls"><span>{{ tool === 'walls' ? 'Fundo · Arraste para desenhar ou editar · Esc cancela' : tool === 'measure' ? `Arraste entre centros · Alt: livre · 1 célula = ${state.scene.distance_per_cell} ${state.scene.distance_unit}` : tool === 'pan' ? 'Arraste o cenário para navegar' : master && (selected === 'background' || selected.startsWith('object:')) ? 'Cantos: proporção/grid · Alt: livre · Duplo clique: editar · Del: excluir' : 'Selecione um token · Arraste o fundo para navegar' }}</span><div><button aria-label="Diminuir zoom" @click="board?.zoomBy(0.8)">−</button><output aria-label="Zoom atual">{{ zoom }}%</output><button aria-label="Aumentar zoom" @click="board?.zoomBy(1.25)">+</button><button aria-label="Ajustar cenário à tela" title="Ajustar cenário à tela" @click="board?.center()"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M7 12h10m-5-5v10" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button></div></div>
         </section>
         <aside v-if="sidebar" class="table-panel"><nav class="panel-tabs" aria-label="Painéis da mesa"><button v-for="tab in tabs.filter(tab=>master || tab.id!=='layers')" :key="tab.id" :class="{ active: panel === tab.id }" :aria-pressed="panel === tab.id" :aria-label="tab.label" @click="openPanel(tab.id)"><span>{{ tab.icon }}</span>{{ tab.label }}</button></nav>
-          <BarrierTools v-if="master && tool === 'walls'" v-model="wallOptions" :square="state.scene.grid_type === 'square'" :selected="selectedWall" :busy="busy"
+          <BarrierTools v-if="master && tool === 'walls'" v-model="wallOptions" :can-undo="!!state.scene.undoBarrier" @undo="undoWall" :square="state.scene.grid_type === 'square'" :selected="selectedWall" :busy="busy"
             @close="toggleWalls" @clear="pickWall('')" @change="changeWall" />
           <template v-else-if="panel === 'chat'"><div class="panel-heading"><h2>Chat da mesa</h2><span>HISTÓRICO COMPARTILHADO</span></div><div ref="chatList" class="chat-messages" role="log" aria-label="Mensagens da mesa" aria-live="polite" @scroll.passive="onChatScroll">
           <button v-if="hasOlderMessages" type="button" class="table-button chat-history-button" :disabled="loadingOlderMessages" @click="loadOlderMessages">{{ loadingOlderMessages ? 'Carregando…' : historyError ? 'Tentar carregar novamente' : 'Carregar mensagens anteriores' }}</button>

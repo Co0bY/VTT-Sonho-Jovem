@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException, ConflictException } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
+import type { BarrierUndo } from './barriers'
 import type { Barrier } from './barrier-geometry'
 import type { AmbientLight } from './token-vision'
 import { Database } from './database'
@@ -10,7 +11,7 @@ export function ambientLight(value: unknown): AmbientLight | undefined {
   if (value === undefined || value === 'bright' || value === 'dim' || value === 'dark') return value
   throw new BadRequestException('Escolha luz plena, luz baixa ou escuridão.')
 }
-export type SceneRow = { barriers:Barrier[]; ambient_light:AmbientLight; battle_fog:boolean; folder_id:string|null; width:number;height:number;id: string; campaign_id: string; name: string; cell_size: number; grid_type:'square'|'hex'|'none'; grid_visible: boolean; grid_color:string; grid_opacity:number; snap: boolean; distance_per_cell: number; distance_unit: string; background_file: string | null; background_transform: {x:number;y:number;width:number;height:number;rotation?:number} | null }
+export type SceneRow = { barrier_undo:BarrierUndo[]; barriers:Barrier[]; ambient_light:AmbientLight; battle_fog:boolean; folder_id:string|null; width:number;height:number;id: string; campaign_id: string; name: string; cell_size: number; grid_type:'square'|'hex'|'none'; grid_visible: boolean; grid_color:string; grid_opacity:number; snap: boolean; distance_per_cell: number; distance_unit: string; background_file: string | null; background_transform: {x:number;y:number;width:number;height:number;rotation?:number} | null }
 @Injectable()
 export class Scenes {
   constructor(private readonly db: Database) {}

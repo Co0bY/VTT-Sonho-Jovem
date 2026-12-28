@@ -34,3 +34,11 @@ Ative **Névoa de batalha** no cenário para restringir o mapa dos jogadores. O 
 - Os builds da API e da web e `pnpm --filter @vtt/web typecheck` passaram. O TypeScript da API reescreve a extensão dos imports compartilhados na compilação, mantendo compatibilidade com os testes que carregam os fontes diretamente.
 - A integração de cenários passou. Verificou autorização, tentativa de atravessar uma parede com um movimento longo, interação distante ou sem permissão, clique repetido, passagem após abrir e redução indevida do mapa.
 - A suíte completa da mesa passou no Chromium. O mestre desenhou e editou estruturas. O jogador acionou a porta, viu a área antes preta ficar nítida e depois escurecida, abriu a janela e atravessou o vão. Uma execução anterior excedeu o tempo de espera ao editar outro cenário. A repetição integral passou. Uma verificação adicional no Chromium conferiu lápis, elipse e triângulo.
+
+## Borracha e desfazer
+
+Abra **Paredes, portas e janelas** como mestre e escolha **Borracha**. Clique ou arraste para apagar as estruturas que o círculo tocar. Marque **Apagar só um trecho da parede** para abrir um vão com a largura de uma célula. A borracha recorta os segmentos da parede nas interseções com o círculo. Portas e janelas são peças únicas e saem por inteiro nos dois modos. Esc cancela o gesto antes de soltar.
+
+No editor, **Ctrl+Z**, **Cmd+Z** ou o botão **Desfazer** revertem a última criação, edição, movimentação ou exclusão de estrutura. Uma passada da borracha conta como uma única ação mesmo quando remove várias peças. Durante um desenho, o atalho cancela primeiro o traço em andamento. Textos, chat e diálogos mantêm seus atalhos próprios.
+
+O PostgreSQL guarda até 30 alterações por cenário em `barrier_undo`, inclusive após recarregar a mesa. O histórico começa a partir desta atualização. A API guarda os itens removidos com suas posições e os identificadores das peças novas. Assim, desfazer reconstitui apenas o que mudou. Abrir e fechar não entra no histórico. Uma edição desfeita mantém o estado atual da abertura do mesmo tipo. O identificador da última operação impede que um clique atrasado desfaça outra alteração.

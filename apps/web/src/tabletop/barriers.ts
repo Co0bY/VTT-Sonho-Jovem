@@ -1,11 +1,12 @@
 import { Graphics } from 'pixi.js'
 import { barrierPoints, distanceToSegment, segments, type Barrier, type Point } from '../../../api/src/barrier-geometry'
 export type { Barrier }
-export type Brush = 'line' | 'pencil' | 'rectangle' | 'ellipse' | 'triangle' | 'edit'
-export type WallOptions = Pick<Barrier, 'kind' | 'interactive' | 'transparent'> & { brush: Brush; snap: boolean }
-export type WallAction = { action: 'toggle' | 'remove' | 'edit' | 'create'; id?: string; barrier?: Partial<Barrier>; open?: boolean }
+export type Brush = 'line' | 'pencil' | 'rectangle' | 'ellipse' | 'triangle' | 'edit' | 'eraser'
+export type WallOptions = Pick<Barrier, 'kind' | 'interactive' | 'transparent'> & { brush: Brush; snap: boolean; partial: boolean }
+export type WallAction = { action: 'undo' | 'toggle' | 'remove' | 'edit' | 'create'; id?: string; barrier?: Partial<Barrier>; open?: boolean }
+  | { action: 'erase'; path: Point[]; radius: number; partial: boolean }
 export const kindNames = { wall: 'Parede', window: 'Janela', door: 'Porta' }
-export const brushes = { line: 'Linha', pencil: 'Lápis', rectangle: 'Retângulo', ellipse: 'Elipse', triangle: 'Triângulo', edit: 'Editar' }
+export const brushes = { line: 'Linha', pencil: 'Lápis', rectangle: 'Retângulo', ellipse: 'Elipse', triangle: 'Triângulo', edit: 'Editar', eraser: 'Borracha' }
 
 export function shape(brush: Brush, start: Point, end: Point, sampled: Point[]) {
   const x = (start.x + end.x) / 2, y = (start.y + end.y) / 2

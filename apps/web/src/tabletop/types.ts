@@ -13,6 +13,7 @@ export type Token = TokenProperties & { display_bars?: Pick<TokenBar, 'value' | 
 export type CharacterFolder = {id:string;name:string}
 export type SceneFolder = {id:string;name:string}
 export type Scene = {
+  undoBarrier?: string
   barriers: Barrier[]
   ambient_light: AmbientLight
   battle_fog: boolean
