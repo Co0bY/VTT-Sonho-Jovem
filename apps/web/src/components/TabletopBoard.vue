@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import MovementRuler from './MovementRuler.vue'
 import { Application, Container, Graphics, Text, Texture, Sprite } from 'pixi.js'
 import { eraseAt } from '../../../api/src/eraser'
 import { clippedSector } from '../tabletop/wall-vision'
@@ -34,6 +35,12 @@ function preventBrowserMenu(event: MouseEvent) {
   }
 }
 function resetRightClick() { rightClick = undefined }
+const movement = shallowRef<{ start: Point; end: Point; camera: Camera }>()
+function cancelTokenDrag() {
+  if (drag?.mode !== 'token') return
+  drag = undefined
+  paint()
+}
 let ruler: { start: Point; end: Point; value: number } | undefined
 const canMove = (t: Token) => props.master || (t.layer === 'geral' && t.owner_id === props.userId)
 function displayTokens() {
@@ -160,6 +167,9 @@ function clear(container=world) {
 }
 function paint() {
   if (!app || !world || disposed) return
+  movement.value = drag?.mode === 'token' && drag.moved && drag.token && drag.position
+    && (drag.token.x !== drag.position.x || drag.token.y !== drag.position.y)
+    ? { start: drag.token, end: drag.position, camera: { ...camera } } : undefined
   clear()
   world.position.set(camera.x, camera.y); world.scale.set(camera.scale)
   const { width, height, cell_size: cell } = props.scene
@@ -701,6 +711,7 @@ onMounted(async () => {
   window.addEventListener('keydown', wallModifier)
   window.addEventListener('keyup', wallModifier)
   window.addEventListener('blur', wallModifier)
+  window.addEventListener('blur', cancelTokenDrag)
   document.addEventListener('contextmenu', preventBrowserMenu, true)
   document.addEventListener('pointerdown', resetRightClick, true)
   for (let index = 0; index < 4; index++) fogBuffers.push(document.createElement('canvas'))
@@ -724,8 +735,11 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', wallModifier)
   window.removeEventListener('keyup', wallModifier)
   window.removeEventListener('blur', wallModifier)
+  window.removeEventListener('blur', cancelTokenDrag)
   document.removeEventListener('contextmenu', preventBrowserMenu, true); document.removeEventListener('pointerdown', resetRightClick, true); disposed = true;tokenVersion++;tokenAbort?.abort(); backgroundVersion++; backgroundAbort?.abort();objectVersion++;objectAbort?.abort(); observer?.disconnect(); host.value?.removeEventListener('wheel', wheel); if (app) app.destroy(true, { children: true }); backgroundTexture?.destroy(true);for(const texture of objectTextures.values())texture.destroy(true);for(const texture of tokenTextures.values())texture.destroy(true) })
 defineExpose({ cancelDrawing, zoomBy, center, placementPoint, focus:()=>host.value?.focus() })
 </script>
-<template><div ref="host" class="pixi-board" :class="`tool-${tool}`" tabindex="0" role="application" aria-label="Cenário da mesa. Arraste para navegar, use a roda para zoom. Selecione um token e use as setas para movê-lo ou Delete para excluir. Imagens: cantos mantêm proporção no grid; Alt permite tamanho livre." @dragover="dragOver" @drop="dropCharacter" @pointerdown="down" @pointermove="move" @pointerleave="leaveBoard" @pointerup="up" @pointercancel="up" @contextmenu.prevent @dblclick="doubleClick" @keydown="keyboard" @keyup="keyboard"><p v-if="failure" role="alert" class="board-failure">{{ failure }}</p><p v-if="backgroundLoading" class="background-status" role="status">Carregando imagem…</p><p v-if="tokenImageError" class="background-status" role="alert">{{ tokenImageError }}</p><p v-if="backgroundError" class="background-status" role="alert">{{ backgroundError }}</p></div><canvas ref="fog" class="board-fog" hidden aria-hidden="true"></canvas></template>
+<template><div ref="host" class="pixi-board" :class="`tool-${tool}`" tabindex="0" role="application" aria-label="Cenário da mesa. Arraste para navegar, use a roda para zoom. Selecione um token e use as setas para movê-lo ou Delete para excluir. Imagens: cantos mantêm proporção no grid; Alt permite tamanho livre." @dragover="dragOver" @drop="dropCharacter" @pointerdown="down" @pointermove="move" @pointerleave="leaveBoard" @pointerup="up" @pointercancel="up" @lostpointercapture="cancelTokenDrag" @contextmenu.prevent @dblclick="doubleClick" @keydown="keyboard" @keyup="keyboard"><p v-if="failure" role="alert" class="board-failure">{{ failure }}</p><p v-if="backgroundLoading" class="background-status" role="status">Carregando imagem…</p><p v-if="tokenImageError" class="background-status" role="alert">{{ tokenImageError }}</p><p v-if="backgroundError" class="background-status" role="alert">{{ backgroundError }}</p></div><canvas ref="fog" class="board-fog" hidden aria-hidden="true"></canvas>
+  <MovementRuler v-if="movement" v-bind="movement" :scene="scene" />
+</template>
 <style scoped>.pixi-board{width:100%;height:100%;overflow:hidden;touch-action:none;outline:none;position:relative}.pixi-board:focus-visible{box-shadow:inset 0 0 0 2px #b48ce9}.pixi-board :deep(canvas){display:block}.board-fog{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.board-fog[hidden]{display:none}.tool-pan{cursor:grab}.tool-measure{cursor:crosshair}.board-failure{padding:40px;color:#ffd1d8;max-width:500px}.background-status{position:absolute;bottom:65px;left:20px;background:#2d203c;color:#e0caef;font-size:11px;padding:10px;border-radius:6px;z-index:2}</style>

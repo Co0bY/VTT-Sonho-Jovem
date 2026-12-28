@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { minimumTokenSize, rotationAngle, tokenBounds, hexGridSegments, hexPosition, imagePoint, imageContains, resizeImage, toWorld, zoomAt, tokenPosition, distance, measureRuler } from '../src/tabletop/geometry.ts'
+import { minimumTokenSize, rotationAngle, tokenBounds, hexGridSegments, hexPosition, imagePoint, imageContains, resizeImage, toWorld, zoomAt, tokenPosition, distance, measureRuler, movementRuler } from '../src/tabletop/geometry.ts'
 test('zoom preserves world point beneath cursor and clamps zoom', () => {
   const camera = {x:100,y:-50,scale:0.8}, cursor={x:333,y:222}
   const before = toWorld(cursor,camera)
@@ -144,4 +144,29 @@ test('hex ruler counts adjacent centers and reverse paths consistently', () => {
   const a={x:32,y:64/Math.sqrt(3)},b={x:64,y:a.y+64*Math.sqrt(3)/2}
   assert.equal(measureRuler(a,b,64,1.5,'hex',640,640).value,1.5)
   assert.equal(measureRuler(b,a,64,1.5,'hex',640,640).value,1.5)
+})
+
+const movementScene = {cell_size:64,distance_per_cell:1.5,width:640,height:640,grid_type:'square',snap:true}
+test('régua de movimento inclui origem e destino e conta diagonais como um passo',()=>{
+  const start={x:32,y:32}, end={x:224,y:160}
+  const route=movementRuler(start,end,movementScene)
+  assert.equal(route.value,4.5)
+  assert.deepEqual(route.cells,[start,{x:96,y:96},{x:160,y:96},end])
+  assert.deepEqual(movementRuler(end,start,movementScene).cells,route.cells.toReversed())
+})
+test('movimento hexagonal segue centros vizinhos e a distância da régua',()=>{
+  const scene={...movementScene,grid_type:'hex'}
+  const start=hexPosition({x:32,y:37},64,640,640)
+  const end=hexPosition({x:280,y:290},64,640,640)
+  const route=movementRuler(start,end,scene)
+  assert.deepEqual(route.cells[0],start)
+  assert.deepEqual(route.cells.at(-1),end)
+  assert.equal(route.value,measureRuler(start,end,64,1.5,'hex',640,640).value)
+  assert.equal(route.value,(route.cells.length-1)*1.5)
+  for(let i=1;i<route.cells.length;i++)assert.ok(Math.abs(distance(route.cells[i-1],route.cells[i],64,1)-1)<1e-8)
+})
+test('movimento livre usa a distância real e sem grid omite as células',()=>{
+  const start={x:32,y:32}, end={x:224,y:288}
+  assert.deepEqual(movementRuler(start,end,{...movementScene,grid_type:'none'}),{cells:[],value:7.5})
+  assert.equal(movementRuler(start,end,{...movementScene,snap:false}).value,7.5)
 })
