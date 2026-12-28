@@ -44,3 +44,7 @@ No editor, **Ctrl+Z**, **Cmd+Z** ou o botão **Desfazer** revertem a última cri
 O PostgreSQL guarda até 30 alterações por cenário em `barrier_undo`, inclusive após recarregar a mesa. O histórico começa a partir desta atualização. A API guarda os itens removidos com suas posições e os identificadores das peças novas. Assim, desfazer reconstitui apenas o que mudou. Abrir e fechar não entra no histórico. Uma edição desfeita mantém o estado atual da abertura do mesmo tipo. O identificador da última operação impede que um clique atrasado desfaça outra alteração.
 
 Passaram os builds, a tipagem, os 37 testes unitários, a integração de cenários e a suíte completa da mesa no Chromium. A integração confirmou que uma única ação restaura várias peças, que um jogador não pode apagar ou desfazer e que uma porta aberta por ele preserva o estado ao desfazer a edição. O Chromium apagou uma porta, restaurou com Ctrl+Z, recortou uma parede e desfez o corte pelo botão.
+
+## Contornos e pontos de edição
+
+O objetivo é representar obstáculos como troncos. Em uma parede fechada, a orientação dos vértices identifica a entrada e a saída de cada raio. A opção de mostrar o interior ignora a entrada apenas na visão. A colisão continua testando todas as bordas. O histórico guarda a estrutura completa por gesto.

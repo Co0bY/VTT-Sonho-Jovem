@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { brushes, kindNames, type Barrier, type WallOptions, type WallAction } from '../tabletop/barriers'
+import { closedOutline } from '../../../api/src/barrier-geometry'
+import { shapes, brushes, kindNames, type Barrier, type WallOptions, type WallAction } from '../tabletop/barriers'
 const settings = defineModel<WallOptions>({ required: true })
 const props = defineProps<{ selected?: Barrier | undefined; canUndo: boolean; busy: boolean; square: boolean }>()
 const emit = defineEmits<{ undo: []; close: []; change: [action: WallAction]; clear: [] }>()
@@ -20,11 +21,18 @@ function update() {
           @click="settings.brush = key; emit('clear')">{{ label }}</button>
         <button class="undo" title="Desfazer a última alteração (Ctrl+Z)" :disabled="!canUndo" @click="emit('undo')">↶ Desfazer · Ctrl+Z</button>
       </div>
+      <h3>Formas geométricas</h3>
+      <div class="choices shapes">
+        <button v-for="([label,path],key) in shapes" :key="key" :aria-pressed="settings.brush === key"
+          @click="settings.brush = key; emit('clear')">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="path"/></svg>{{ label }}
+        </button>
+      </div>
       <template v-if="settings.brush === 'eraser'">
         <label><input type="checkbox" v-model="settings.partial"> Apagar só um trecho da parede</label>
         <p>{{ settings.partial ? 'Arraste para abrir um vão da largura de uma célula. Portas e janelas são apagadas por inteiro.' : 'Clique ou arraste para apagar estruturas inteiras.' }} Esc cancela o gesto.</p>
       </template>
-      <p v-else-if="settings.brush === 'edit'">Clique em uma estrutura para configurar ou arraste para mover. Delete remove a seleção.</p>
+      <p v-else-if="settings.brush === 'edit'">Arraste a linha para mover. Na parede, arraste um ponto para esticar ou o meio para dobrar. Ctrl + clique na linha adiciona um ponto. Delete exclui.</p>
       <p v-else>Arraste no mapa para desenhar. Use o botão direito para mover a câmera.</p>
       <label v-if="square && settings.brush !== 'eraser'"><input type="checkbox" v-model="settings.snap"> Encaixar nos vértices do grid</label>
     </fieldset>
@@ -37,6 +45,10 @@ function update() {
       <p v-if="settings.kind === 'wall'">Bloqueia visão e movimento.</p>
       <p v-else-if="settings.kind === 'door'">Gira 90° no sentido horário ao abrir. Comece o desenho pela dobradiça. Deixe um vão na parede.</p>
       <p v-else>Permite ver através do vidro. Só libera a passagem quando aberta.</p>
+      <template v-if="settings.kind === 'wall' && (selected ? closedOutline(selected.points) : settings.brush in shapes || settings.brush === 'pencil')">
+        <label><input v-model="settings.showInterior" type="checkbox"> Exibir o que tem dentro, mas não o que tem atrás</label>
+        <p>Em um contorno fechado, a visão chega até a borda oposta. A passagem continua bloqueada.</p>
+      </template>
       <label v-if="settings.kind !== 'wall'"><input v-model="settings.interactive" type="checkbox"> Permitida interação</label>
       <p v-if="settings.kind !== 'wall' && settings.interactive">Na camada Geral, o jogador pode clicar com um token a até 1,5 célula da abertura.</p>
       <label v-if="settings.kind === 'door'"><input v-model="settings.transparent" type="checkbox"> Permitir visão</label>
@@ -60,6 +72,11 @@ button{background:#30243d;color:#ede3f7;border:1px solid #594469;padding:9px 3px
 button[aria-pressed=true],button.primary{background:#684892;border-color:#bf99ed;color:white}
 fieldset>button{margin-top:10px}
 .undo{grid-column:span 2}
+h3{font-size:12px;color:#ceacf5;line-height:1.4;margin:14px 0 7px}
+.shapes button{display:grid;justify-items:center;gap:5px}
+.shapes svg{width:23px;height:23px;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linejoin:round}
+.shapes button[aria-pressed=true] svg{fill:#ffffff24}
+button:hover:not(:disabled){border-color:#d5afff}
 button:disabled{opacity:.45;cursor:default}
 .remove{color:#ffb4bd}
 p{font-size:12px;color:#c9b9d8;line-height:1.55;margin:12px 0}

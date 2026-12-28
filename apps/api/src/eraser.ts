@@ -43,6 +43,6 @@ export function eraseAt(barriers: Barrier[], center: Point, radius: number, part
     const touches = (points: Point[]) => segments(points).some(edge => distanceToSegment(center, edge) < radius - 1e-6)
     if (!touches(barrier.points) && !(barrier.open && barrier.kind === 'door' && touches(barrierPoints(barrier)))) return [barrier]
     if (!partial || barrier.kind !== 'wall') return []
-    return cutWall(barrier.points, center, radius).map(points => ({ ...barrier, points, id: '' }))
+    return cutWall(barrier.points, center, radius).map(points => ({ ...barrier, ...(barrier.showInterior ? { showInterior: false } : {}), points, id: '' }))
   })
 }

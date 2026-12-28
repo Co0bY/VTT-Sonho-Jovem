@@ -55,3 +55,17 @@ test('borracha acompanha a folha girada e mantém o restante de um traço com ca
   const cut=eraseAt([corner],{x:50,y:0},10,true)
   assert.deepEqual(cut.map(piece=>piece.points),[[{x:0,y:0},{x:40,y:0}],[{x:50,y:10},{x:50,y:50}]])
 })
+
+test('interior visível até a saída em ambos os sentidos, sem liberar passagem', () => {
+  const points = [...wall.points, {x:200,y:150}, {x:200,y:50}, wall.points[0]]
+  assert.ok(!sees({...wall, points}))
+  for (const outline of [points, points.toReversed()]) {
+    const tree = {...wall, points:outline, showInterior:true}
+    assert.ok(sees(tree))
+    const view = tokenVisibility([viewer], {...scene, barriers:[tree]}, 'p', false)
+    assert.ok(!tokenPointVisible({x:250,y:100}, view))
+    assert.ok(blocksMove([tree], from, to, 0))
+    assert.ok(!sees({...tree,points:wall.points}))
+    assert.ok(eraseAt([tree],{x:150,y:50},10,true).every(piece=>!piece.showInterior))
+  }
+})

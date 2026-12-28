@@ -3,7 +3,7 @@ import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { Application, Container, Graphics, Text, Texture, Sprite } from 'pixi.js'
 import { eraseAt } from '../../../api/src/eraser'
 import { clippedSector } from '../tabletop/wall-vision'
-import { drawBarrier, hitBarrier, shape, type Barrier, type WallOptions, type WallAction } from '../tabletop/barriers'
+import { wallGrip, stretch, drawBarrier, hitBarrier, shape, type Barrier, type WallOptions, type WallAction } from '../tabletop/barriers'
 import { blocksMove, inReach, type Segment } from '../../../api/src/barrier-geometry'
 import { tokenBarColor, tokenConditions } from '../tabletop/token-settings'
 import { distancePixels, drawTokenFog, tokenVisibility, tokenPointVisible, type Sector } from '../tabletop/token-vision'
@@ -376,7 +376,7 @@ function updateRuler(start: Point, end: Point, free: boolean) {
   const scene = props.scene
   ruler = measureRuler(start, end, scene.cell_size, scene.distance_per_cell, scene.grid_type, scene.width, scene.height, free)
 }
-let stroke: { pointer: number; start: Point; sampled: Point[]; original?: Barrier; preview: Barrier } | undefined
+let stroke: { pointer: number; start: Point; sampled: Point[]; grip?: ReturnType<typeof wallGrip>; control?: boolean; original?: Barrier; preview: Barrier } | undefined
 function canInteract(b: Barrier) {
   return props.layer === 'geral' && props.tool === 'select' && b.kind !== 'wall' &&
     (props.master || (b.interactive && props.tokens.some(t => t.layer === 'geral' && t.owner_id === props.userId && inReach(b, t, props.scene.cell_size))))
@@ -421,7 +421,7 @@ function cancelDrawing() {
 function leaveBoard() {
   if (!erasing && eraserCursor) { eraserCursor = undefined; paint() }
 }
-function beginWall(pointer: number, at: Point) {
+function beginWall(pointer: number, at: Point, control: boolean) {
   const start = wallPoint(at)
   const { brush, kind, interactive, transparent } = props.wallOptions
   if (brush === 'eraser') {
@@ -432,23 +432,33 @@ function beginWall(pointer: number, at: Point) {
   if (brush === 'edit') {
     const original = hitBarrier(props.scene.barriers, at, 8 / camera.scale)
     emit('pickWall', original?.id ?? '')
-    if (original) stroke = { pointer, start, sampled: [], original, preview: original }
+    if (original) {
+      const grip = original.kind === 'wall' ? wallGrip(original.points, at, camera.scale, control) : undefined
+      stroke = { pointer, start, sampled: [], original, grip, control, preview: original }
+    }
   } else {
-    stroke = { pointer, start, sampled: [start], preview: { id: '', kind, interactive, transparent, open: false, points: [start] } }
+    stroke = { pointer, start, sampled: [start], preview: { id: '', kind, interactive, transparent, showInterior: !!props.wallOptions.showInterior, open: false, points: [start] } }
   }
   paint()
 }
 function updateWall(at: Point) {
   if (!stroke) return
   const end = wallPoint(at)
-  const { original, start, sampled } = stroke
-  if (original) {
+  const { original, start, sampled, grip, control } = stroke
+  if (original && grip) {
+    const moved = start.x !== end.x || start.y !== end.y
+    stroke.preview = moved || (grip.insert && control)
+      ? { ...original, points: stretch(original.points, grip, moved ? end : grip.point) }
+      : original
+  } else if (original) {
     stroke.preview = { ...original, points: original.points.map(p => ({ x: p.x + end.x - start.x, y: p.y + end.y - start.y })) }
   } else {
     const last = sampled.at(-1)!
-    const points = shape(props.wallOptions.brush, start, end, sampled)
+    const pencil = props.wallOptions.brush === 'pencil'
+    const close = pencil && sampled.length >= 3 && Math.hypot(end.x - start.x, end.y - start.y) * camera.scale <= 8
+    const points = shape(props.wallOptions.brush, start, close ? start : end, sampled)
     stroke.preview.points = points.filter((p, i) => !i || Math.hypot(p.x - points[i-1]!.x,p.y - points[i-1]!.y) >= 1)
-    if (props.wallOptions.brush === 'pencil' && sampled.length < 256 &&
+    if (pencil && !close && sampled.length < 256 &&
       Math.hypot(end.x - last.x, end.y - last.y) * camera.scale >= 5) sampled.push(end)
   }
   paint()
@@ -459,7 +469,7 @@ function down(event: PointerEvent) {
   event.preventDefault(); host.value.focus(); host.value.setPointerCapture(event.pointerId)
   const screen = point(event), at = toWorld(screen, camera)
   if (event.button === 0 && props.tool === 'walls' && props.master && props.layer === 'fundo') {
-    if (!props.locked) beginWall(event.pointerId, at)
+    if (!props.locked) beginWall(event.pointerId, at, event.ctrlKey || event.metaKey)
     return
   }
   if (event.button === 0 && props.tool === 'select' && props.layer === 'geral' && !props.locked && !hitToken(at)) {

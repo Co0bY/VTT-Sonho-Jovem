@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common'
 import { randomUUID } from 'node:crypto'
 import type { Pool } from 'pg'
-import { barrierPoints, inReach, segments, type Point, type Barrier } from './barrier-geometry'
+import { closedOutline, barrierPoints, inReach, segments, type Point, type Barrier } from './barrier-geometry'
 import type { SceneRow } from './scenes'
 import { eraseAt } from './eraser'
 
@@ -32,7 +32,8 @@ function validated(input: Partial<Barrier>, scene: SceneRow, id: string, open: b
     segments(points).some(({ a, b }) => Math.hypot(a.x - b.x, a.y - b.y) < 1)) {
     throw new BadRequestException('Confira o tipo e os pontos da estrutura dentro do mapa.')
   }
-  return { id, kind, points: points.map(({ x, y }) => ({ x, y })), interactive: kind !== 'wall' && interactive,
+  return { id, kind, ...(kind === 'wall' && input.showInterior === true && closedOutline(points) ? { showInterior: true } : {}),
+    points: points.map(({ x, y }) => ({ x, y })), interactive: kind !== 'wall' && interactive,
     transparent: kind === 'door' && transparent, open: kind !== 'wall' && open }
 }
 

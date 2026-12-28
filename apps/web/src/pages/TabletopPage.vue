@@ -44,7 +44,7 @@ const selectedWall = computed(() => state.value?.scene.barriers?.find(w => w.id 
 function pickWall(id: string) {
   wallId.value = id
   const wall = selectedWall.value
-  if (wall) Object.assign(wallOptions.value, { kind: wall.kind, interactive: wall.interactive, transparent: wall.transparent })
+  if (wall) Object.assign(wallOptions.value, { kind: wall.kind, showInterior: !!wall.showInterior, interactive: wall.interactive, transparent: wall.transparent })
 }
 function toggleWalls() {
   if (tool.value === 'walls') {
