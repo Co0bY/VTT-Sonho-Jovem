@@ -8,12 +8,14 @@ import { connectionPoint, wallGrip, stretch, drawBarrier, hitBarrier, shape, typ
 import { blocksMove, inReach, type Segment } from '../../../api/src/barrier-geometry'
 import { tokenBarColor, tokenConditions } from '../tabletop/token-settings'
 import { distancePixels, drawTokenFog, tokenVisibility, tokenPointVisible, type Sector } from '../tabletop/token-vision'
-import type { Scene, Token, Tool, Layer, SceneObject, Rect } from '../tabletop/types'
+import type { LowerFloor, Scene, Token, Tool, Layer, SceneObject, Rect } from '../tabletop/types'
 import { minimumTokenSize, rotationAngle, tokenBounds, hexGridSegments, imagePoint, imageContains, resizeImage, toWorld, zoomAt, tokenPosition, measureRuler, type Camera, type Point } from '../tabletop/geometry'
 const props = defineProps<{ scene: Scene; rulerColor: string; wallOptions: WallOptions; wallId: string; tokens: Token[]; objects: SceneObject[]; layer: Layer; userId: string; master: boolean; tool: Tool; selected: string; locked: boolean }>()
 const emit = defineEmits<{ ping: [point: Point]; wall: [action: WallAction]; pickWall: [id: string]; move: [id: string, point: Point]; select: [id: string]; properties: [id: string]; zoom: [percent: number]; transform: [id:string,rect:Rect]; edit: [id:string,rect:Rect]; remove: [id:string]; place:[id:string,point:Point]; resize:[id:string,rect:Rect]; rotate:[id:string,rotation:number,free:boolean] }>()
 const host = ref<HTMLDivElement>(), fog = ref<HTMLCanvasElement>(), failure = ref(''), backgroundError = ref(''), backgroundLoading = ref(false)
-let backgroundTexture: Texture | undefined, backgroundAbort: AbortController | undefined, backgroundVersion = 0
+const backgrounds = new Map<string, Texture>()
+const floorMasks = new Map<string, { canvas: HTMLCanvasElement; texture: Texture }>()
+let backgroundAbort: AbortController | undefined, backgroundVersion = 0
 const fogBuffers: HTMLCanvasElement[] = []
 let app: Application | undefined, world: Container, observer: ResizeObserver | undefined, disposed = false
 const tokenTextures=new Map<string,Texture>(),tokenImageError=ref('')
@@ -197,17 +199,40 @@ function paint() {
   const base = new Graphics().roundRect(0, 0, width, height, 8).fill(0x25272d).stroke({ color: 0x55505f, width: 2 })
   // Neutral scene keeps maps/geometry independent of the application UI.
   world.addChild(base)
-  if (backgroundTexture) {
-    const sprite = new Sprite(backgroundTexture)
-    const rect = manipulation?.id==='background'?manipulation.preview:drag?.mode === 'background' && drag.rect ? {...drag.rect,...drag.position} : backgroundBounds()!
+  function drawBackground(floor: Scene | LowerFloor, active: boolean) {
+    if (!floor.background_url) return
+    const texture = backgrounds.get(floor.background_url)
+    if (!texture) return
+    const sprite = new Sprite(texture)
+    const rect = active && manipulation?.id === 'background' ? manipulation.preview
+      : active && drag?.mode === 'background' && drag.rect ? { ...drag.rect, ...drag.position }
+      : backgroundBounds(floor)!
     sprite.width=rect.width;sprite.height=rect.height;sprite.anchor.set(0.5);sprite.x=rect.x+rect.width/2;sprite.y=rect.y+rect.height/2;sprite.angle=rect.rotation??0
     world.addChild(sprite)
   }
+  // Não mostre o andar inferior enquanto a imagem que o cobre ainda está carregando.
+  const stack = [...props.scene.below, props.scene]
+  if (stack.every(floor => !floor.background_url || backgrounds.has(floor.background_url))) {
+    for (const [index, floor] of props.scene.below.entries()) {
+      drawBackground(floor, false)
+      drawObjects('fundo', floor.objects)
+      drawTokens('fundo', floor.tokens)
+      const walls = new Graphics()
+      for (const barrier of floor.barriers) drawBarrier(walls, barrier, camera.scale, false, false)
+      world.addChild(walls)
+      drawObjects('geral', floor.objects)
+      drawTokens('geral', floor.tokens)
+      if (floor.fog) drawLowerFog(floor, app.screen.width, app.screen.height)
+      const gap = stack[index + 1]!.floor_number - floor.floor_number
+      world.addChild(new Graphics().rect(0, 0, width, height).fill({color:0x1e3058, alpha: .13 + Math.min(4, gap-1)*.035}))
+    }
+  }
+  drawBackground(props.scene, true)
   const compass = new Graphics().circle(width / 2, height / 2, 230).stroke({ color: 0x80768e, width: 2, alpha: 0.12 })
   compass.moveTo(width / 2, height / 2 - 300).lineTo(width / 2, height / 2 + 300).moveTo(width / 2 - 300, height / 2).lineTo(width / 2 + 300, height / 2).stroke({ color: 0x80768e, width: 2, alpha: 0.12 })
-  if (!backgroundTexture) world.addChild(compass); else compass.destroy()
-  function drawObjects(layer:Layer){
-    for(const object of props.objects.filter(object=>object.layer===layer)){
+  if (!stack.some(floor => floor.background_url)) world.addChild(compass); else compass.destroy()
+  function drawObjects(layer:Layer, objects = props.objects){
+    for(const object of objects.filter(object=>object.layer===layer)){
       const rect=manipulation?.id===object.id?manipulation.preview:drag?.object?.id===object.id&&drag.position?{...object,...drag.position}:object
       const texture=objectTextures.get(object.id)
       const item=new Container();item.position.set(rect.x+rect.width/2,rect.y+rect.height/2);item.pivot.set(rect.width/2,rect.height/2);item.angle=rect.rotation??0
@@ -217,8 +242,8 @@ function paint() {
       item.alpha=layer==='mestre'&&props.layer!=='mestre'?0.45:1;world.addChild(item)
     }
   }
-  function drawTokens(layer:Layer){
-  for (const token of props.tokens.filter(token=>token.layer===layer)) {
+  function drawTokens(layer:Layer, tokens = props.tokens){
+  for (const token of tokens.filter(token=>token.layer===layer)) {
     const point = drag?.mode === 'token' && drag.token?.id === token.id && drag.position ? drag.position : token
     const texture=token.token_url?tokenTextures.get(token.token_url):undefined
     const rect=manipulation?.id===`token:${token.id}`?manipulation.preview:tokenBounds({...token,...point,...(drag?.mode==='token'&&drag.token?.id===token.id?drag.size:{})},cell,texture)
@@ -235,6 +260,8 @@ function paint() {
       const initials = new Text({ text: token.name.trim().slice(0,1).toUpperCase(), style: { fontFamily: 'Arial', fontSize: Math.min(rect.width,rect.height)*0.35, fill: '#ffffff', fontWeight: 'bold' } })
       initials.anchor.set(0.5); body.addChild(initials)
     }
+    // Rótulos e marcadores poderiam aparecer por uma fresta mesmo com o token coberto.
+    if (tokens !== props.tokens) { world.addChild(item); continue }
     if(props.selected===token.id)visual.addChild(new Graphics().rect(-rect.width/2,-rect.height/2,rect.width,rect.height).stroke({color:0xe0caff,width:2/camera.scale}))
     const label = new Text({ text: token.name, style: { fontFamily: 'Arial', fontSize: 13, fill: token.color, stroke: { color: '#17131e', width: 4 } } })
     const angle = (rect.rotation ?? 0) * Math.PI / 180
@@ -307,16 +334,35 @@ function paint() {
   app.render()
   if (fog.value) drawTokenFog(fog.value, props.scene, camera, visibility, fogBuffers, app.screen.width, app.screen.height, props.master)
 }
-function backgroundBounds():Rect|undefined{
-  if(props.scene.background_transform)return props.scene.background_transform
+function drawLowerFog(floor: LowerFloor, width: number, height: number) {
+  if (!floor.fog) return
+  let mask = floorMasks.get(floor.id)
+  if (!mask) {
+    const canvas = document.createElement('canvas')
+    mask = { canvas, texture: Texture.from(canvas) }
+    floorMasks.set(floor.id, mask)
+  }
+  drawTokenFog(mask.canvas, { ...props.scene, fog: floor.fog }, camera, floor.fog.view, fogBuffers, width, height, false)
+  mask.texture.source.resize(width, height)
+  mask.texture.source.update()
+  const sprite = new Sprite(mask.texture)
+  sprite.position.set(-camera.x/camera.scale, -camera.y/camera.scale)
+  sprite.scale.set(1/camera.scale)
+  world.addChild(sprite)
+}
+function backgroundBounds(floor: Scene | LowerFloor = props.scene):Rect|undefined{
+  if (floor.background_transform) return floor.background_transform
+  const backgroundTexture = floor.background_url && backgrounds.get(floor.background_url)
   if(!backgroundTexture)return
   const scale=Math.min(props.scene.width/backgroundTexture.width,props.scene.height/backgroundTexture.height)
   const width=backgroundTexture.width*scale,height=backgroundTexture.height*scale
   return {x:(props.scene.width-width)/2,y:(props.scene.height-height)/2,width,height}
 }
+function renderedTokens() { return [...props.tokens, ...props.scene.below.flatMap(floor => floor.tokens)] }
+function renderedObjects() { return [...props.objects, ...props.scene.below.flatMap(floor => floor.objects)] }
 async function loadTokenImages(){
   const version=++tokenVersion;tokenAbort?.abort();tokenAbort=new AbortController();tokenImageError.value=''
-  const urls=new Set(props.tokens.map(token=>token.token_url).filter((url):url is string=>!!url))
+  const urls=new Set(renderedTokens().map(token=>token.token_url).filter((url):url is string=>!!url))
   for(const [url,texture] of tokenTextures)if(!urls.has(url)){tokenTextures.delete(url);texture.destroy(true)}
   await Promise.all([...urls].filter(url=>!tokenTextures.has(url)).map(async url=>{
     try{
@@ -328,17 +374,18 @@ async function loadTokenImages(){
     }catch{if(!disposed&&version===tokenVersion)tokenImageError.value='Não foi possível carregar uma imagem de token. As iniciais continuam disponíveis.'}
   }));paint()
 }
-watch(()=>props.tokens.map(token=>token.token_url??'').sort().join('|'),loadTokenImages)
+watch(()=>renderedTokens().map(token=>token.token_url??'').sort().join('|'),loadTokenImages)
 async function loadObjects(){
   const version=++objectVersion;objectAbort?.abort();objectAbort=new AbortController()
-  for(const [id,texture] of objectTextures)if(!props.objects.some(object=>object.id===id)){objectTextures.delete(id);texture.destroy(true)}
-  await Promise.all(props.objects.filter(object=>!objectTextures.has(object.id)).map(async object=>{
+  const objects = renderedObjects()
+  for(const [id,texture] of objectTextures)if(!objects.some(object=>object.id===id)){objectTextures.delete(id);texture.destroy(true)}
+  await Promise.all(objects.filter(object=>!objectTextures.has(object.id)).map(async object=>{
     try{const response=await fetch(object.image_url,{credentials:'same-origin',signal:objectAbort!.signal});if(!response.ok)throw new Error('Falha ao carregar objeto do cenário.')
       const image=await createImageBitmap(await response.blob());if(disposed||version!==objectVersion){image.close();return}objectTextures.set(object.id,Texture.from(image));paint()
     }catch(error){if(!disposed&&version===objectVersion)backgroundError.value=error instanceof Error?error.message:'Falha ao carregar imagem.'}
   }));paint()
 }
-watch(()=>props.objects.map(object=>object.id+object.image_url).join('|'),loadObjects)
+watch(()=>renderedObjects().map(object=>object.id+object.image_url).join('|'),loadObjects)
 const contains=(p:Point,r:Rect)=>imageContains(r,p)
 function selectedImage(){
   if(!props.master||props.tool!=='select')return
@@ -375,23 +422,51 @@ function doubleClick(event:MouseEvent){
   if(object){emit('edit',object.id,{x:object.x,y:object.y,width:object.width,height:object.height,rotation:object.rotation??0});return}
   const rect=backgroundBounds();if(props.layer==='fundo'&&rect&&contains(at,rect))emit('edit','background',rect)
 }
-async function loadBackground() {
-  const version = ++backgroundVersion
-  backgroundAbort?.abort(); backgroundAbort = new AbortController()
-  backgroundError.value = ''; backgroundLoading.value = false
-  const previous = backgroundTexture; backgroundTexture = undefined; paint(); previous?.destroy(true)
-  if (!props.scene.background_url || !app) return
-  backgroundLoading.value = true
-  try {
-    const response = await fetch(props.scene.background_url, {credentials:'same-origin',signal:backgroundAbort.signal})
-    if (!response.ok) throw new Error('Não foi possível carregar a imagem do cenário.')
-    const image = await createImageBitmap(await response.blob())
-    if (disposed || version !== backgroundVersion) { image.close(); return }
-    backgroundTexture = Texture.from(image); paint()
-  } catch (error) { if (!disposed && version === backgroundVersion) backgroundError.value = error instanceof Error ? error.message : 'Falha ao carregar a imagem.' }
-  finally { if (version === backgroundVersion) backgroundLoading.value = false }
+function backgroundUrls() {
+  return [props.scene, ...props.scene.below].flatMap(floor => floor.background_url ? [floor.background_url] : [])
 }
-watch(() => props.scene.background_url, loadBackground)
+async function loadBackground() {
+  if (!app) return
+  const version = ++backgroundVersion
+  backgroundAbort?.abort()
+  const controller = backgroundAbort = new AbortController()
+  const urls = backgroundUrls()
+  backgroundError.value = ''
+  for (const [url, texture] of backgrounds) {
+    if (!urls.includes(url)) { backgrounds.delete(url); texture.destroy(true) }
+  }
+  const missing = urls.filter(url => !backgrounds.has(url))
+  backgroundLoading.value = !!missing.length
+  paint()
+  await Promise.all(missing.map(async url => {
+    try {
+      const response = await fetch(url, {credentials:'same-origin',signal:controller.signal})
+      if (!response.ok) throw new Error('Não foi possível carregar a imagem do cenário.')
+      const image = await createImageBitmap(await response.blob())
+      if (disposed || version !== backgroundVersion) { image.close(); return }
+      backgrounds.set(url, Texture.from(image))
+      paint()
+    } catch (error) {
+      if (!disposed && version === backgroundVersion) backgroundError.value = error instanceof Error ? error.message : 'Falha ao carregar a imagem.'
+    }
+  }))
+  if (version === backgroundVersion) backgroundLoading.value = false
+}
+watch(() => backgroundUrls().join('|'), loadBackground)
+watch(() => props.scene.id, () => {
+  cancelPing()
+  drag = undefined
+  manipulation = undefined
+  ruler = undefined
+  cancelDrawing()
+  eraserCursor = undefined
+  paint()
+})
+watch(() => props.scene.below.map(f => f.fog ? f.id : '').join('|'), () => {
+  for (const [id, mask] of floorMasks) {
+    if (!props.scene.below.some(f => f.id === id && f.fog)) { mask.texture.destroy(true); floorMasks.delete(id) }
+  }
+})
 function point(event: PointerEvent | WheelEvent | MouseEvent): Point { const bounds = host.value!.getBoundingClientRect(); return { x: event.clientX - bounds.left, y: event.clientY - bounds.top } }
 function placementPoint():Point{
   const at=host.value?toWorld({x:host.value.clientWidth/2,y:host.value.clientHeight/2},camera):{x:props.scene.width/2,y:props.scene.height/2}
@@ -769,7 +844,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keyup', wallModifier)
   window.removeEventListener('blur', wallModifier)
   window.removeEventListener('blur', cancelTokenDrag)
-  document.removeEventListener('contextmenu', preventBrowserMenu, true); document.removeEventListener('pointerdown', resetRightClick, true); disposed = true;tokenVersion++;tokenAbort?.abort(); backgroundVersion++; backgroundAbort?.abort();objectVersion++;objectAbort?.abort(); observer?.disconnect(); host.value?.removeEventListener('wheel', wheel); if (app) app.destroy(true, { children: true }); backgroundTexture?.destroy(true);for(const texture of objectTextures.values())texture.destroy(true);for(const texture of tokenTextures.values())texture.destroy(true) })
+  document.removeEventListener('contextmenu', preventBrowserMenu, true); document.removeEventListener('pointerdown', resetRightClick, true); disposed = true;tokenVersion++;tokenAbort?.abort(); backgroundVersion++; backgroundAbort?.abort();objectVersion++;objectAbort?.abort(); observer?.disconnect(); host.value?.removeEventListener('wheel', wheel); if (app) app.destroy(true, { children: true }); for(const texture of backgrounds.values())texture.destroy(true);for(const mask of floorMasks.values())mask.texture.destroy(true);for(const texture of objectTextures.values())texture.destroy(true);for(const texture of tokenTextures.values())texture.destroy(true) })
 defineExpose({ cancelDrawing, zoomBy, center, placementPoint, focus:()=>host.value?.focus() })
 </script>
 <template><div ref="host" class="pixi-board" :class="`tool-${tool}`" tabindex="0" role="application" aria-label="Cenário da mesa. Arraste para navegar, use a roda para zoom. Selecione um token e use as setas para movê-lo ou Delete para excluir. Imagens: cantos mantêm proporção no grid; Alt permite tamanho livre." @dragover="dragOver" @drop="dropCharacter" @pointerdown="down" @pointermove="move" @pointerleave="leaveBoard" @pointerup="up" @pointercancel="up" @lostpointercapture="cancelTokenDrag" @contextmenu.prevent @dblclick="doubleClick" @keydown="keyboard" @keyup="keyboard"><p v-if="failure" role="alert" class="board-failure">{{ failure }}</p><p v-if="backgroundLoading" class="background-status" role="status">Carregando imagem…</p><p v-if="tokenImageError" class="background-status" role="alert">{{ tokenImageError }}</p><p v-if="backgroundError" class="background-status" role="alert">{{ backgroundError }}</p></div><canvas ref="fog" class="board-fog" hidden aria-hidden="true"></canvas>

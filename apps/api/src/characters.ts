@@ -12,7 +12,7 @@ import { integer, position } from './tabletop-rules'
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export type CharacterRow={wardrobe_index:number;wardrobe:string[];token_state?:ReturnType<typeof parseTokenState>|null;id:string;campaign_id:string;owner_id:string;folder_id:string|null;visible_to:string[];name:string;color:string;description:string;notes:string;sheet:StoredSheet;sheet_background_file:string|null;description_format:'plain'|'html';notes_format:'plain'|'html';appearance_file:string|null;token_file:string|null}
-export type CharacterContext={campaign:{id:string;owner_id:string};user:{id:string};master:boolean;scene:{id:string;cell_size:number;snap:boolean;width:number;height:number;grid_type:string}}
+export type CharacterContext={below?:{id:string}[];campaign:{id:string;owner_id:string};user:{id:string};master:boolean;scene:{id:string;cell_size:number;snap:boolean;width:number;height:number;grid_type:string}}
 export type CharacterFiles=Partial<Record<string,Express.Multer.File[]>>
 
 // A imagem em uso fica em token_file. Reinsira na posição original para editar a lista.
@@ -371,7 +371,7 @@ export class Characters {
     if(kind==='sheet'&&!canSeeSheet)throw new NotFoundException('Imagem não encontrada.')
     if(!actual||actual!==filename)throw new NotFoundException('Imagem não encontrada.')
     if(!canSeeSheet){
-      const visible=await this.db.pool.query("SELECT id FROM tabletop_tokens WHERE character_id=$1 AND campaign_id=$2 AND scene_id=$3 AND layer<>'mestre' LIMIT 1",[id,access.campaign.id,access.scene.id])
+      const visible=await this.db.pool.query("SELECT id FROM tabletop_tokens WHERE character_id=$1 AND campaign_id=$2 AND scene_id=ANY($3::uuid[]) AND layer<>'mestre' LIMIT 1",[id,access.campaign.id,[access.scene.id,...(access.below??[]).map(level=>level.id)]])
       const shared=await this.db.pool.query("SELECT id FROM tabletop_presentations WHERE campaign_id=$1 AND character_id=$2 AND $3::uuid=ANY(recipients) AND created_at>now()-interval '1 hour' LIMIT 1",[access.campaign.id,id,access.user.id])
       if(!visible.rowCount&&!shared.rowCount)throw new NotFoundException('Imagem não encontrada.')
     }
