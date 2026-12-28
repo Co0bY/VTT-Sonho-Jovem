@@ -21,3 +21,5 @@ Passaram `pnpm --filter @vtt/web test` (40 testes), `pnpm --filter @vtt/web type
 O processo local em modo de desenvolvimento continuou servindo uma versão anterior da API após uma compilação intermediária. Reiniciamos o serviço e confirmamos o registro da rota e a saúde do banco em localhost.
 
 Passou também `pnpm --filter @vtt/api test:browser` no Chromium. O fluxo abriu o editor pelo mapa, enviou uma alternativa, ativou e restaurou a imagem, substituiu o arquivo e confirmou a exclusão sem perder outras propriedades em edição.
+
+O campo de arquivo saiu do painel. Adicionar imagem e Substituir abrem o seletor do sistema diretamente. O teste focado no Chromium confirmou a ausência do campo e exercitou ambos os botões, a troca e a exclusão. Tipagem e builds passaram.

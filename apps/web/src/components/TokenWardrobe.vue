@@ -6,23 +6,18 @@ const props = defineProps<{ character: Character; busy: boolean; change: ChangeW
 const items = computed(() => props.character.wardrobe ?? [])
 const selected = ref('')
 const choice = computed(() => items.value.find(item => item.name === selected.value))
-const picker = ref<HTMLInputElement>()
-const replacing = ref('')
 const confirming = ref(false)
 const message = ref('')
 
-
 function pick(name = '') {
-  replacing.value = name
-  picker.value?.click()
-}
-
-async function upload() {
-  const file = picker.value?.files?.[0]
-  if (!file || !picker.value) return
-  picker.value.value = ''
-  const name = replacing.value
-  await change(name ? 'replace' : 'add', name, file)
+  const picker = document.createElement('input')
+  picker.type = 'file'
+  picker.accept = 'image/png,image/jpeg,image/webp'
+  picker.onchange = () => {
+    const file = picker.files?.[0]
+    if (file) void change(name ? 'replace' : 'add', name, file)
+  }
+  picker.click()
 }
 
 async function change(action: 'add' | 'equip' | 'replace' | 'remove', name: string, file?: File) {
@@ -48,7 +43,6 @@ async function change(action: 'add' | 'equip' | 'replace' | 'remove', name: stri
       <span>{{ items.length }} de 9 imagens extras</span>
       <button type="button" class="add" :disabled="items.length >= 9" @click="pick()">+ Adicionar imagem</button>
     </div>
-    <input ref="picker" type="file" hidden aria-label="Arquivo do guarda-roupa" accept="image/png,image/jpeg,image/webp" @change="upload">
     <p>PNG, JPEG ou WebP de até 10 MB. As alterações aqui são salvas imediatamente.</p>
     <div v-if="items.length" class="gallery">
       <button v-for="(item,index) in items" :key="item.name" type="button" :aria-pressed="selected === item.name"
