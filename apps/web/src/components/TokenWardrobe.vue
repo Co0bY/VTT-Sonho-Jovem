@@ -6,6 +6,7 @@ const props = defineProps<{ character: Character; busy: boolean; change: ChangeW
 const items = computed(() => props.character.wardrobe ?? [])
 const selected = ref('')
 const choice = computed(() => items.value.find(item => item.name === selected.value))
+const primary = computed(() => !!choice.value && choice.value === items.value[0])
 const confirming = ref(false)
 const message = ref('')
 
@@ -40,20 +41,21 @@ async function change(action: 'add' | 'equip' | 'replace' | 'remove', name: stri
   <fieldset class="wardrobe" :disabled="busy">
     <legend>Guarda-roupa</legend>
     <div class="heading">
-      <span>{{ items.length }} de 9 imagens extras</span>
-      <button type="button" class="add" :disabled="items.length >= 9" @click="pick()">+ Adicionar imagem</button>
+      <span>{{ Math.max(0, items.length - 1) }} de 9 imagens extras</span>
+      <button type="button" class="add" :disabled="items.length >= 10" @click="pick()">+ Adicionar imagem</button>
     </div>
     <p>PNG, JPEG ou WebP de até 10 MB. As alterações aqui são salvas imediatamente.</p>
     <div v-if="items.length" class="gallery">
       <button v-for="(item,index) in items" :key="item.name" type="button" :aria-pressed="selected === item.name"
         :aria-label="'Selecionar imagem ' + (index + 1)" @click="selected = item.name; confirming = false; message = ''">
         <img :src="item.url" alt="">
+        <small v-if="index === 0 || item.url === character.token_url">{{ index === 0 ? 'Principal' : '' }}{{ item.url === character.token_url ? (index === 0 ? ' · Em uso' : 'Em uso') : '' }}</small>
         <span v-if="selected === item.name" aria-hidden="true">✓</span>
       </button>
     </div>
-    <p v-if="items.length && !choice">Selecione uma imagem para usar, substituir ou excluir.</p>
+    <p v-if="items.length && !choice">Selecione uma imagem para usar ou substituir. Só imagens extras podem ser excluídas.</p>
     <template v-if="choice">
-      <template v-if="confirming">
+      <template v-if="confirming && !primary">
         <p>Excluir a imagem selecionada do guarda-roupa?</p>
         <div class="actions">
           <button type="button" @click="confirming = false">Voltar</button>
@@ -61,11 +63,13 @@ async function change(action: 'add' | 'equip' | 'replace' | 'remove', name: stri
         </div>
       </template>
       <template v-else>
-        <p>A troca vale em todos os mapas. A imagem atual volta para o guarda-roupa.</p>
+        <p v-if="primary">Substituir a principal também atualiza o token em todos os mapas.</p>
+        <p v-else-if="choice.url === character.token_url">Ao excluir a imagem em uso, o token volta para a principal.</p>
+        <p v-else>A troca vale em todos os mapas.</p>
         <div class="actions">
-          <button type="button" class="equip" @click="change('equip', choice.name)">Definir imagem</button>
+          <button v-if="choice.url !== character.token_url" type="button" class="equip" @click="change('equip', choice.name)">Definir imagem</button>
           <button type="button" @click="pick(choice.name)">Substituir</button>
-          <button type="button" class="delete" @click="confirming = true">Excluir</button>
+          <button v-if="!primary" type="button" class="delete" @click="confirming = true">Excluir</button>
         </div>
       </template>
     </template>
@@ -85,6 +89,7 @@ button:not(:disabled):hover,button:focus-visible { border-color:#dab5ff }
 .gallery button { position:relative;background:#17111e;padding:5px;border-width:2px }
 .gallery img { display:block;width:100%;height:clamp(60px,10vh,96px);object-fit:contain }
 .gallery button[aria-pressed=true] { border-color:#c89aff;background:#342147 }
+.gallery small { display:block;color:#dfc6ff;font-size:11px;line-height:1.3;margin-top:4px }
 .gallery span { position:absolute;right:4px;top:4px;background:#cbadff;color:#21162f;border-radius:50%;width:20px;line-height:20px }
 .actions button { flex:auto }
 .equip { background:#7543a4;border-color:#a879da;font-weight:600 }

@@ -1,14 +1,17 @@
 # Guarda-roupa do token
 
-Em Propriedades do token → Imagem, o mestre ou controlador pode guardar até nove alternativas além da imagem ativa. A imagem do token já pertence ao personagem. Por isso, a troca é imediata e vale em todos os mapas. Cada presença conserva posição, tamanho e propriedades próprias. O retrato de aparência continua independente.
+Em Propriedades do token → Imagem, o mestre ou controlador pode guardar até nove alternativas além da imagem principal. A imagem do token já pertence ao personagem. Por isso, a troca é imediata e vale em todos os mapas. Cada presença conserva posição, tamanho e propriedades próprias. O retrato de aparência continua independente.
 
-A coluna adicional `tabletop_characters.wardrobe` começa vazia. Ela guarda nomes de arquivos, não cópias das imagens. Definir imagem troca o arquivo ativo pelo escolhido. Se não havia imagem ativa, a vaga é liberada.
+A coluna adicional `tabletop_characters.wardrobe` começa vazia. Ela guarda nomes de arquivos, não cópias das imagens. A imagem **Principal** fica sempre na primeira posição. **Em uso** indica a escolhida no mapa. A coluna `wardrobe_index` registra em que posição reinserir a imagem ativa ao exibir a galeria. Assim, trocar de imagem preserva a ordem sem duplicar arquivos.
+
+Para personagens anteriores à mudança, a imagem em uso se torna a principal porque não havia registro da ordem original. Se só havia imagens guardadas, a primeira passa a ser usada. Sem nenhuma imagem, o primeiro envio cria a principal.
 
 ## Como usar e verificar
 
 1. Clique com o botão direito no token ou abra a ficha de um personagem salvo e escolha **Propriedades do token → Imagem**. Salve antes se houver uma alteração pendente da imagem principal no cartão.
 2. Use **Adicionar imagem** para enviar um PNG, JPEG ou WebP de até 10 MB por vez. Selecione uma miniatura e use **Definir imagem**. Confira a prévia e depois o mapa.
-3. Selecione a anterior para voltar. **Substituir** troca a alternativa por outro arquivo. **Excluir** pede confirmação. Cancelar as outras propriedades do token não desfaz o guarda-roupa.
+3. Escolha a primeira miniatura e confira que **Excluir** não aparece. **Substituir** nessa posição ativa a nova principal na prévia e em todos os mapas, mesmo se uma alternativa estava em uso. A API também impede a exclusão pela ficha.
+4. **Excluir** pede confirmação nas alternativas. Se excluir a que estiver em uso, a principal volta ao mapa. Cancelar as outras propriedades do token não desfaz o guarda-roupa.
 
 ## Implementação
 
