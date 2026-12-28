@@ -10,13 +10,15 @@ import { editableSheet, fieldValueError, sheetError, type CharacterSheet, type T
 import CharacterTextEditor from './CharacterTextEditor.vue'
 import { editorHtml } from '../tabletop/rich-text'
 import { techniqueAttack, techniqueCost, techniqueDamage } from '../tabletop/sheet-techniques'
+import TokenPropertiesDialog from './TokenPropertiesDialog.vue'
 import type { Character, Member, Message } from '../tabletop/types'
-const props=defineProps<{open:boolean;master:boolean;readOnly?:boolean;character:Character|null;members:Member[];userId:string;busy:boolean;error:string;save:(id:string|null,data:FormData)=>Promise<boolean>;sendMacro:(message:MacroMessage)=>Promise<Pick<Message,'roll'>>}>()
+const props=defineProps<{unit:string;open:boolean;master:boolean;readOnly?:boolean;character:Character|null;members:Member[];userId:string;busy:boolean;error:string;save:(id:string|null,data:FormData)=>Promise<boolean>;sendMacro:(message:MacroMessage)=>Promise<Pick<Message,'roll'>>}>()
 const emit=defineEmits<{close:[]}>()
 const name=ref(''),owner=ref(''),color=ref('#a47ae2'),localError=ref('')
 const visibleTo = ref<string[]>([])
 const ownerOptions = computed(() => props.members.map(member => ({ label: `${member.name} (${member.role})`, value: member.id })))
 const viewerOptions = computed(() => props.members.filter(member => member.role === 'jogador').map(member => ({ label: member.name, value: member.id })))
+const tokenEditor = ref<InstanceType<typeof TokenPropertiesDialog>>()
 const tab=ref('card'),description=ref(''),notes=ref('')
 const sheet=ref(editableSheet())
 const modelBusy = ref(false)
@@ -287,7 +289,10 @@ async function save(){
   const invalidSheet=sheetError(sheet.value)
   if(invalidSheet){tab.value='sheet';localError.value=invalidSheet;return}
   sheetEditor.value?.finishEditing()
-  const data=new FormData();data.append('sheet',JSON.stringify({...sheet.value,pages:sheet.value.pages.map(({backgroundUrl,...page})=>page)}));data.append('text_format','html');data.append('name',name.value);if(props.master)data.append('owner_id',owner.value);data.append('color',color.value);data.append('description',description.value);data.append('notes',notes.value)
+  const data=new FormData()
+  const profile = tokenEditor.value?.changedState()
+  if (profile) data.append('token_state', JSON.stringify(profile))
+  data.append('sheet',JSON.stringify({...sheet.value,pages:sheet.value.pages.map(({backgroundUrl,...page})=>page)}));data.append('text_format','html');data.append('name',name.value);if(props.master)data.append('owner_id',owner.value);data.append('color',color.value);data.append('description',description.value);data.append('notes',notes.value)
   if (props.master) data.append('visible_to', JSON.stringify(visibleTo.value))
   for(const kind of kinds){if(uploads[kind])data.append(kind,uploads[kind]!);if(removed[kind])data.append(`remove_${kind}`,'true')}
   sheet.value.pages.forEach((page,index)=>{const upload=pageUploads.get(page.id);if(upload)data.append(`sheet_page_${index}`,upload.file)})
@@ -313,6 +318,7 @@ onBeforeUnmount(()=>{closeSheetWindow();releasePages();for(const kind of kinds)r
     <q-tabs v-model="tab" class="character-tabs" align="left" no-caps outside-arrows mobile-arrows aria-label="Abas do personagem">
       <q-tab name="card" label="Cartão de visita" :disable="busy" />
       <q-tab name="sheet" label="Ficha" :disable="busy" />
+      <q-tab v-if="!readOnly" name="token" label="Propriedades do token" :disable="busy" />
       <q-tab v-if="!readOnly" name="notes" label="Anotações" :disable="busy" />
       <q-tab v-if="!readOnly" name="settings" label="Configurações da ficha" :disable="busy" />
     </q-tabs>
@@ -355,6 +361,12 @@ onBeforeUnmount(()=>{closeSheetWindow();releasePages();for(const kind of kinds)r
           </div>
           <p v-if="macroStatus" role="status">{{ macroStatus }}</p>
         </section>
+      <section v-if="open && !readOnly" v-show="tab === 'token'" role="tabpanel" aria-label="Propriedades do token">
+        <p class="character-hint">As propriedades valem para novos mapas. Alterações na CA, na Observação e nos vínculos desses valores também se aplicam aos tokens existentes. Edite valores vinculados na aba Ficha.</p>
+        <TokenPropertiesDialog ref="tokenEditor" embedded :unit="unit" :busy="busy" :fields="macroFields"
+          :token="{ id: character?.id ?? 'new', name, color, token_url: preview('token') ?? null,
+            defense: null, observation: null, ...character?.token_state }" />
+      </section>
       <section v-if="!readOnly" v-show="tab === 'notes'" role="tabpanel" aria-label="Anotações">
         <CharacterTextEditor v-model="notes" label="Anotações" :disabled="busy" />
       </section>

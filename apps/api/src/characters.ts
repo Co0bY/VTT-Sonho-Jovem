@@ -7,12 +7,28 @@ import { Storage } from './storage'
 import { layer } from './layers'
 import { imageSize } from 'image-size'
 import { minimumTokenSize } from './grid'
-import { position } from './tabletop-rules'
+import { applyLinkedTokenUpdates, tokenSettings } from './token-settings'
+import { integer, position } from './tabletop-rules'
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-export type CharacterRow={id:string;campaign_id:string;owner_id:string;folder_id:string|null;visible_to:string[];name:string;color:string;description:string;notes:string;sheet:StoredSheet;sheet_background_file:string|null;description_format:'plain'|'html';notes_format:'plain'|'html';appearance_file:string|null;token_file:string|null}
+export type CharacterRow={token_state?:ReturnType<typeof parseTokenState>|null;id:string;campaign_id:string;owner_id:string;folder_id:string|null;visible_to:string[];name:string;color:string;description:string;notes:string;sheet:StoredSheet;sheet_background_file:string|null;description_format:'plain'|'html';notes_format:'plain'|'html';appearance_file:string|null;token_file:string|null}
 export type CharacterContext={campaign:{id:string;owner_id:string};user:{id:string};master:boolean;scene:{id:string;cell_size:number;snap:boolean;width:number;height:number;grid_type:string}}
 export type CharacterFiles=Partial<Record<string,Express.Multer.File[]>>
+
+function parseTokenState(raw: unknown) {
+  let state
+  try {
+    state = JSON.parse(String(raw))
+  } catch {
+    throw new BadRequestException('Propriedades do token inválidas.')
+  }
+  if (!state || typeof state !== 'object') throw new BadRequestException('Propriedades do token inválidas.')
+  return {
+    defense: state.defense === null ? null : integer(state.defense, -2147483648, 2147483647, 'CA'),
+    observation: state.observation === null ? null : integer(state.observation, -2147483648, 2147483647, 'Observação'),
+    settings: tokenSettings(state.settings),
+  }
+}
 
 @Injectable()
 export class Characters {
@@ -22,7 +38,7 @@ export class Characters {
     const image=(kind:string,file:string|null)=>file?`/api/campaigns/${character.campaign_id}/tabletop/characters/${character.id}/images/${kind}/${file}`:null
     const sheet=character.sheet.version===2?{...character.sheet,pages:character.sheet.pages.map(({backgroundFile,...page})=>({...page,backgroundUrl:image('sheet',backgroundFile??null)}))}:character.sheet
     if (!editable && sheet.version === 2) delete sheet.macros
-    return {id:character.id,owner_id:character.owner_id,folder_id:character.folder_id,...(master ? {visible_to:character.visible_to} : {}),name:character.name,color:character.color,description:character.description,notes:editable?character.notes:'',description_format:character.description_format,notes_format:character.notes_format,sheet,sheet_background_url:sheet.version===2?sheet.pages[0]?.backgroundUrl??null:image('sheet',character.sheet_background_file),appearance_url:image('appearance',character.appearance_file),token_url:image('token',character.token_file)}
+    return {...(editable && character.token_state ? { token_state: character.token_state } : {}),id:character.id,owner_id:character.owner_id,folder_id:character.folder_id,...(master ? {visible_to:character.visible_to} : {}),name:character.name,color:character.color,description:character.description,notes:editable?character.notes:'',description_format:character.description_format,notes_format:character.notes_format,sheet,sheet_background_url:sheet.version===2?sheet.pages[0]?.backgroundUrl??null:image('sheet',character.sheet_background_file),appearance_url:image('appearance',character.appearance_file),token_url:image('token',character.token_file)}
   }
 
   async find(campaign:string,id:string):Promise<CharacterRow>{
@@ -77,6 +93,7 @@ export class Characters {
       if(body[key]!==undefined&&(typeof body[key]!=='string'||(body[key] as string).length>20000))throw new BadRequestException(`Campo ${key} inválido: use até 20000 caracteres.`)
       if(body[key]!==undefined&&body.text_format==='html'){body[key]=cleanCharacterHtml(body[key] as string);if((body[key] as string).length>20000)throw new BadRequestException('Texto formatado muito longo.')}
     }
+    const profile = body.token_state === undefined ? undefined : parseTokenState(body.token_state)
     const visibleTo = await this.parseVisibility(access, body.visible_to)
     const sheet=body.sheet===undefined?undefined:characterSheet(body.sheet)
     validateSheetFieldLimit(sheet, existing?.sheet)
@@ -135,6 +152,26 @@ export class Characters {
       }else{
         character=(await client.query('INSERT INTO tabletop_characters(id,campaign_id,owner_id,name,color,appearance_file,token_file,description,notes,description_format,notes_format,sheet,sheet_background_file,visible_to) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14) RETURNING *',[randomUUID(),access.campaign.id,owner,name,color,appearance,token,description,notes,descriptionFormat,notesFormat,JSON.stringify(savedSheet),background,visibleTo??[]])).rows[0]
       }
+      if (profile) {
+        await client.query('UPDATE tabletop_characters SET token_state=$1 WHERE id=$2', [profile, character.id])
+        character.token_state = profile
+        const prior = previous?.token_state
+        const restricted = profile.settings.privateDefense ?? true
+        if (profile.defense !== (prior?.defense ?? null) || restricted !== (prior?.settings?.privateDefense ?? true)
+          || profile.settings.defenseFieldId !== prior?.settings?.defenseFieldId) {
+          await client.query(`UPDATE tabletop_tokens SET defense=$1,
+            settings=(settings-'defenseFieldId') || $2::jsonb
+            WHERE character_id=$3 AND campaign_id=$4`, [profile.defense,
+            { privateDefense: restricted, defenseFieldId: profile.settings.defenseFieldId }, character.id, access.campaign.id])
+        }
+        if (profile.observation !== (prior?.observation ?? null)
+          || profile.settings.observationFieldId !== prior?.settings?.observationFieldId) {
+          await client.query(`UPDATE tabletop_tokens SET observation=$1,
+            settings=(settings-'observationFieldId') || $2::jsonb
+            WHERE character_id=$3 AND campaign_id=$4`, [profile.observation,
+            { observationFieldId: profile.settings.observationFieldId }, character.id, access.campaign.id])
+        }
+      }
       await client.query('COMMIT')
       for(const file of old)await this.cleanup(access,file)
       return this.present(character, { master: access.master })
@@ -161,6 +198,57 @@ export class Characters {
     return minimumTokenSize({width,height},access.scene.cell_size,access.scene.grid_type)
   }
 
+  async updateTokenProperties(access: CharacterContext, tokenId: string, body: Record<string, unknown>) {
+    if (!uuid.test(tokenId)) throw new BadRequestException('Token inválido.')
+    const defense = body?.defense === null ? null : integer(body?.defense, -2147483648, 2147483647, 'Defesa')
+    const observation = body?.observation === null ? null : integer(body?.observation, -2147483648, 2147483647, 'Observação')
+    const settings = body?.settings === undefined ? null : tokenSettings(body.settings)
+    if (body?.save_state !== undefined && typeof body.save_state !== 'boolean') {
+      throw new BadRequestException('Opção de salvar estado inválida.')
+    }
+
+    const campaign = access.campaign.id
+    const scope = [tokenId, campaign, access.scene.id, access.master, access.user.id]
+    const permitted = "id=$1 AND campaign_id=$2 AND scene_id=$3 AND ($4::boolean OR (owner_id=$5 AND layer='geral'))"
+    const forbidden = () => new ForbiddenException('Você não pode editar as propriedades deste token.')
+    const client = await this.db.pool.connect()
+    try {
+      await client.query('BEGIN')
+      const { rows: [identity] } = await client.query(`SELECT character_id FROM tabletop_tokens WHERE ${permitted}`, scope)
+      if (!identity) throw forbidden()
+      // Character edits lock the sheet before updating its tokens. Keep the same order here.
+      const { rows: [character] } = await client.query(
+        'SELECT sheet FROM tabletop_characters WHERE id=$1 AND campaign_id=$2 FOR UPDATE', [identity.character_id, campaign],
+      )
+      const { rows: [token] } = await client.query(
+        `SELECT settings FROM tabletop_tokens WHERE ${permitted} AND character_id=$6 FOR UPDATE`, [...scope, identity.character_id],
+      )
+      if (!character || !token) throw forbidden()
+
+      const updatedSettings = settings ?? token.settings
+      if (body.field_updates !== undefined) {
+        const sheet = applyLinkedTokenUpdates(character.sheet, updatedSettings, body.field_updates)
+        await client.query('UPDATE tabletop_characters SET sheet=$1 WHERE id=$2 AND campaign_id=$3',
+          [sheet, identity.character_id, campaign])
+      }
+      const { rows: [saved] } = await client.query(
+        'UPDATE tabletop_tokens SET defense=$1, observation=$2, settings=$3 WHERE id=$4 RETURNING defense, observation',
+        [defense, observation, updatedSettings, tokenId],
+      )
+      if (body.save_state === true) {
+        await client.query('UPDATE tabletop_characters SET token_state=$1 WHERE id=$2 AND campaign_id=$3',
+          [{ defense, observation, settings: updatedSettings }, identity.character_id, campaign])
+      }
+      await client.query('COMMIT')
+      return saved
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally {
+      client.release()
+    }
+  }
+
   async place(access:CharacterContext,id:string,body:Record<string,unknown>){
     if(!access.master)throw new ForbiddenException('Somente o mestre pode adicionar personagens ao mapa.')
     const character=await this.find(access.campaign.id,id)
@@ -172,7 +260,12 @@ export class Characters {
       const current=(await client.query('SELECT * FROM tabletop_characters WHERE id=$1 AND campaign_id=$2 FOR SHARE',[character.id,access.campaign.id])).rows[0]
       if(!current)throw new NotFoundException('Personagem não encontrado.')
       const size=await this.mapSize(access,{width:null,height:null,token_file:current.token_file})
-      const token=(await client.query('INSERT INTO tabletop_tokens(id,campaign_id,scene_id,character_id,owner_id,name,color,x,y,layer,width,height) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *',[randomUUID(),access.campaign.id,access.scene.id,current.id,current.owner_id,current.name,current.color,coords.x,coords.y,targetLayer,size.width,size.height])).rows[0]
+      const profile = current.token_state
+      const token = (await client.query(`
+        INSERT INTO tabletop_tokens(id,campaign_id,scene_id,character_id,owner_id,name,color,x,y,layer,width,height,defense,observation,settings)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
+      [randomUUID(),access.campaign.id,access.scene.id,current.id,current.owner_id,current.name,current.color,
+        coords.x,coords.y,targetLayer,size.width,size.height,profile?.defense??null,profile?.observation??null,profile?.settings??{}])).rows[0]
       await client.query('COMMIT');return token
     }catch(error){await client.query('ROLLBACK');throw error}finally{client.release()}
 

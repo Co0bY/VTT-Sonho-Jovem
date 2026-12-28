@@ -190,6 +190,21 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
       await client.query(`
         ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS width integer NOT NULL DEFAULT 3200 CHECK(width BETWEEN 128 AND 16384);
         ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS height integer NOT NULL DEFAULT 2200 CHECK(height BETWEEN 128 AND 16384);
+        ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS barrier_undo jsonb NOT NULL DEFAULT '[]'::jsonb;
+        ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS barriers jsonb NOT NULL DEFAULT '[]'::jsonb;
+        ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS battle_fog boolean NOT NULL DEFAULT false;
+        ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS ambient_light text NOT NULL DEFAULT 'dark'
+          CHECK (ambient_light IN ('bright','dim','dark'));
+        ALTER TABLE tabletop_scenes ALTER COLUMN ambient_light SET DEFAULT 'bright';
+        CREATE TABLE IF NOT EXISTS tabletop_exploration (
+          scene_id uuid REFERENCES tabletop_scenes(id) ON DELETE CASCADE,
+          user_id uuid REFERENCES users(id) ON DELETE CASCADE,
+          signature text NOT NULL, explored bytea NOT NULL,
+          PRIMARY KEY(scene_id,user_id)
+        );
+        ALTER TABLE tabletop_tokens ADD COLUMN IF NOT EXISTS settings jsonb NOT NULL DEFAULT '{}'::jsonb;
+        ALTER TABLE tabletop_tokens ADD COLUMN IF NOT EXISTS defense integer;
+        ALTER TABLE tabletop_tokens ADD COLUMN IF NOT EXISTS observation integer;
         ALTER TABLE tabletop_tokens ADD COLUMN IF NOT EXISTS rotation double precision NOT NULL DEFAULT 0 CHECK(rotation>=0 AND rotation<360);
         ALTER TABLE tabletop_tokens ADD COLUMN IF NOT EXISTS width double precision CHECK(width BETWEEN 8 AND 16384);
         ALTER TABLE tabletop_tokens ADD COLUMN IF NOT EXISTS height double precision CHECK(height BETWEEN 8 AND 16384);
@@ -224,6 +239,13 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
           IF NOT FOUND THEN RETURN NULL; END IF;
           rect:=scene.background_transform;
           IF EXISTS(SELECT 1 FROM tabletop_tokens WHERE scene_id=scene.id AND (x<0 OR y<0 OR x>scene.width OR y>scene.height OR (width IS NOT NULL AND (x-width/2<0 OR y-height/2<0 OR x+width/2>scene.width OR y+height/2>scene.height))))
+            OR EXISTS(
+              SELECT 1 FROM jsonb_array_elements(scene.barriers) b,
+                LATERAL jsonb_array_elements(b->'points') p
+              WHERE (p->>'x')::float > scene.width OR (p->>'y')::float > scene.height
+                OR (b->>'kind'='door' AND (b->>'open')::boolean AND (
+                  (b#>>'{points,0,x}')::float + (b#>>'{points,0,y}')::float - (p->>'y')::float > scene.width
+                  OR (b#>>'{points,0,y}')::float + (p->>'x')::float - (b#>>'{points,0,x}')::float > scene.height)))
             OR EXISTS(SELECT 1 FROM tabletop_objects WHERE scene_id=scene.id AND (x<0 OR y<0 OR x+width>scene.width OR y+height>scene.height))
             OR (rect IS NOT NULL AND ((rect->>'x')::float<0 OR (rect->>'y')::float<0 OR (rect->>'width')::float<8 OR (rect->>'height')::float<8
               OR (rect->>'x')::float+(rect->>'width')::float>scene.width OR (rect->>'y')::float+(rect->>'height')::float>scene.height)) THEN
@@ -271,6 +293,7 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
         );
         CREATE UNIQUE INDEX IF NOT EXISTS tabletop_character_folder_name_unique
           ON tabletop_character_folders(campaign_id,lower(btrim(name)));
+        ALTER TABLE tabletop_characters ADD COLUMN IF NOT EXISTS token_state jsonb;
         ALTER TABLE tabletop_characters ADD COLUMN IF NOT EXISTS folder_id uuid;
         ALTER TABLE tabletop_characters ADD COLUMN IF NOT EXISTS visible_to uuid[] NOT NULL DEFAULT '{}';
         DO $$ BEGIN

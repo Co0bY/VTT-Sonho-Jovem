@@ -1,22 +1,157 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { Application, Container, Graphics, Text, Texture, Sprite } from 'pixi.js'
+import { eraseAt } from '../../../api/src/eraser'
+import { clippedSector } from '../tabletop/wall-vision'
+import { drawBarrier, hitBarrier, shape, type Barrier, type WallOptions, type WallAction } from '../tabletop/barriers'
+import { blocksMove, inReach, type Segment } from '../../../api/src/barrier-geometry'
+import { tokenBarColor, tokenConditions } from '../tabletop/token-settings'
+import { distancePixels, drawTokenFog, tokenVisibility, tokenPointVisible, type Sector } from '../tabletop/token-vision'
 import type { Scene, Token, Tool, Layer, SceneObject, Rect } from '../tabletop/types'
 import { minimumTokenSize, rotationAngle, tokenBounds, hexGridSegments, imagePoint, imageContains, resizeImage, toWorld, zoomAt, tokenPosition, measureRuler, type Camera, type Point } from '../tabletop/geometry'
-const props = defineProps<{ scene: Scene; tokens: Token[]; objects: SceneObject[]; layer: Layer; userId: string; master: boolean; tool: Tool; selected: string; locked: boolean }>()
-const emit = defineEmits<{ move: [id: string, point: Point]; select: [id: string]; zoom: [percent: number]; transform: [id:string,rect:Rect]; edit: [id:string,rect:Rect]; remove: [id:string]; place:[id:string,point:Point]; resize:[id:string,rect:Rect]; rotate:[id:string,rotation:number,free:boolean] }>()
-const host = ref<HTMLDivElement>(), failure = ref(''), backgroundError = ref(''), backgroundLoading = ref(false)
+const props = defineProps<{ scene: Scene; wallOptions: WallOptions; wallId: string; highlightSight: boolean; tokens: Token[]; objects: SceneObject[]; layer: Layer; userId: string; master: boolean; tool: Tool; selected: string; locked: boolean }>()
+const emit = defineEmits<{ wall: [action: WallAction]; pickWall: [id: string]; move: [id: string, point: Point]; select: [id: string]; properties: [id: string]; zoom: [percent: number]; transform: [id:string,rect:Rect]; edit: [id:string,rect:Rect]; remove: [id:string]; place:[id:string,point:Point]; resize:[id:string,rect:Rect]; rotate:[id:string,rotation:number,free:boolean] }>()
+const host = ref<HTMLDivElement>(), fog = ref<HTMLCanvasElement>(), failure = ref(''), backgroundError = ref(''), backgroundLoading = ref(false)
 let backgroundTexture: Texture | undefined, backgroundAbort: AbortController | undefined, backgroundVersion = 0
+const fogBuffers: HTMLCanvasElement[] = []
 let app: Application | undefined, world: Container, observer: ResizeObserver | undefined, disposed = false
 const tokenTextures=new Map<string,Texture>(),tokenImageError=ref('')
 let tokenAbort:AbortController|undefined,tokenVersion=0
 const objectTextures = new Map<string,Texture>()
 let objectAbort: AbortController | undefined, objectVersion=0
 let camera: Camera = { x: 0, y: 0, scale: 0.6 }
-let drag: { pointer: number; mode: 'token' | 'pan' | 'measure' | 'object' | 'background'; start: Point; camera: Camera; token?: Token; object?: SceneObject; rect?:Rect; offset?: Point; position?: Point; size?:{width:number;height:number}; moved?:boolean } | undefined
+let drag: { pointer: number; mode: 'token' | 'pan' | 'measure' | 'object' | 'background'; start: Point; camera: Camera; token?: Token; contextToken?: Token; object?: SceneObject; rect?:Rect; offset?: Point; position?: Point; size?:{width:number;height:number}; moved?:boolean } | undefined
 let manipulation: {pointer:number;id:string;rect:Rect;preview:Rect;handle:number;free:boolean;at:Point;startAngle:number} | undefined
+let rightClick: { x: number; y: number; time: number } | undefined
+function preventBrowserMenu(event: MouseEvent) {
+  // On some browsers the event is sent after pointerup, to the newly opened dialog.
+  const atBoard = !!host.value && event.composedPath().includes(host.value)
+  const sameGesture = rightClick && performance.now() - rightClick.time < 700 &&
+    Math.hypot(event.clientX - rightClick.x, event.clientY - rightClick.y) <= 8
+  if (atBoard || sameGesture) {
+    event.preventDefault()
+    if (!atBoard) rightClick = undefined
+  }
+}
+function resetRightClick() { rightClick = undefined }
 let ruler: { start: Point; end: Point; value: number } | undefined
 const canMove = (t: Token) => props.master || (t.layer === 'geral' && t.owner_id === props.userId)
+function displayTokens() {
+  return props.tokens.map(token => {
+    if (drag?.mode === 'token' && drag.token?.id === token.id && drag.position) return { ...token, ...drag.position }
+    if (manipulation?.id === `token:${token.id}`) return { ...token, rotation: manipulation.preview.rotation ?? token.rotation }
+    return token
+  })
+}
+
+function drawSector(graphics: Graphics, area: Sector, color: number, alpha: number, blockers: Segment[]) {
+  if (!area.radius || !area.angle) return
+  const polygon = clippedSector(area, blockers)
+  if (polygon) graphics.poly(polygon.flatMap(p => [p.x, p.y])).closePath()
+  else if (area.angle === 360) graphics.circle(area.x, area.y, area.radius)
+  else {
+    const half = area.angle * Math.PI / 360
+    graphics.moveTo(area.x, area.y).arc(area.x, area.y, area.radius, area.direction - half, area.direction + half).closePath()
+  }
+  graphics.fill({ color, alpha })
+}
+
+function drawTokenStats(item: Container, token: Token, top: number, width: number) {
+  if (token.defense == null && token.observation == null) return 8
+  const pixels = Math.min(width, top * 2) * camera.scale
+  const compact = pixels < 56
+  const size = Math.min(1, Math.max(0.62, pixels / 76))
+  const stats = new Container()
+  stats.scale.set(size / camera.scale)
+  let shieldHalf = 13
+  if (token.defense != null) {
+    const shield = new Container()
+    shield.label = `CA ${token.defense}`
+    const value = new Text({ text: String(token.defense), style: {
+      fontFamily: 'Arial', fontWeight: 'bold', fontSize: 13, fill: 0xffffff,
+    } })
+    const half = Math.max(13, value.width / 2 + 4)
+    shieldHalf = half
+    const outline = new Graphics().moveTo(0, -16).lineTo(half, -12).lineTo(half, 0)
+      .quadraticCurveTo(half, 10, 0, 15).quadraticCurveTo(-half, 10, -half, 0)
+      .lineTo(-half, -12).closePath().fill(0x20243c).stroke({ color: 0xf3cf89, width: 1.5 })
+    const title = new Text({ text: 'CA', style: { fontFamily: 'Arial', fontSize: 8, fill: 0xf3cf89 } })
+    title.anchor.set(.5)
+    title.y = -8
+    value.anchor.set(.5)
+    value.y = 3
+    shield.addChild(outline, title, value)
+    stats.addChild(shield)
+  }
+  if (token.observation != null) {
+    const eye = new Container()
+    eye.label = `Observação ${token.observation}`
+    const value = new Text({ text: String(token.observation), style: {
+      fontFamily: 'Arial', fontWeight: 'bold', fontSize: 13, fill: 0xffffff,
+    } })
+    const half = Math.max(14, value.width / 2 + 4)
+    if (token.defense != null) eye.x = -(shieldHalf + half + 4)
+    const badge = new Graphics().roundRect(-half, -15, half * 2, 29, 10)
+      .fill(0x20243c).stroke({ color: 0x8cdeea, width: 1.5 })
+    const iris = new Graphics().moveTo(-8, -7).quadraticCurveTo(0, -16, 8, -7)
+      .quadraticCurveTo(0, 2, -8, -7).closePath().fill(0x8cdeea)
+      .circle(0, -7, 3).fill(0x20243c).circle(1, -8, 1).fill(0xffffff)
+    value.anchor.set(.5)
+    value.y = 5
+    eye.addChild(badge, iris, value)
+    stats.addChild(eye)
+  }
+  item.addChild(stats)
+  if (compact) {
+    // Centraliza os marcadores abaixo da imagem e reserva a próxima linha para o nome.
+    const bounds = stats.getLocalBounds()
+    stats.pivot.set(bounds.x + bounds.width / 2, bounds.y)
+    stats.y = top + 5 / camera.scale
+    return 8 + Math.ceil(bounds.height * size)
+  }
+  stats.position.set(width / 2 + 9 / camera.scale, top - 8 * size / camera.scale)
+  return 8
+}
+
+function drawTokenMarkers(item: Container, token: Token, top: number, width: number) {
+  const settings = token.settings
+  const bars = token.display_bars ?? settings?.bars ?? []
+  if (!bars.some(bar => bar.value !== null && bar.max !== null) && !settings?.conditions?.length) return
+  const markers = new Container()
+  markers.scale.set(1 / camera.scale)
+  markers.y = -top - 5 / camera.scale
+  let offset = 0
+  for (const [index, bar] of bars.entries()) {
+    if (bar.value === null || bar.max === null) continue
+    const length = Math.max(42, Math.min(90, width * camera.scale))
+    const fraction = Math.max(0, Math.min(1, bar.value / bar.max))
+    offset -= 12
+    const background = new Graphics().roundRect(-length / 2, offset, length, 10, 3).fill(0x23192d)
+    if (fraction) background.roundRect(-length / 2, offset, length * fraction, 10, 3).fill(tokenBarColor(index))
+    const text = new Text({ text: `${bar.value}/${bar.max}`, style: {
+      fontFamily: 'Arial', fontSize: 8, fill: 0xffffff, stroke: { color: 0x17131e, width: 2 },
+    } })
+    text.anchor.set(.5)
+    text.y = offset + 5
+    markers.addChild(background, text)
+  }
+  const conditions = tokenConditions.filter(condition => settings?.conditions?.includes(condition.value))
+  for (const [index, condition] of conditions.entries()) {
+    const x = (index - (conditions.length - 1) / 2) * 14
+    const y = offset - 8
+    const badge = new Graphics().circle(x, y, 6).fill(condition.color).stroke({ color: 0x22182b, width: 1 })
+    markers.addChild(badge)
+    if (!condition.value.startsWith('marcador-')) {
+      const label = new Text({ text: condition.label.slice(0, 1), style: { fontFamily: 'Arial', fontSize: 8, fontWeight: 'bold', fill: 0x21182b } })
+      label.anchor.set(.5)
+      label.position.set(x, y)
+      markers.addChild(label)
+    }
+  }
+  if (markers.children.length) item.addChild(markers)
+  else markers.destroy()
+}
+
 function clear(container=world) {
   const children=container.removeChildren()
   // Release mask relationships before destroying graphics referenced as masks.
@@ -28,6 +163,9 @@ function paint() {
   clear()
   world.position.set(camera.x, camera.y); world.scale.set(camera.scale)
   const { width, height, cell_size: cell } = props.scene
+  const displayed = displayTokens()
+  const preview = props.master && props.highlightSight ? props.selected : undefined
+  const visibility = props.scene.fog?.view ?? tokenVisibility(displayed, props.scene, props.userId, props.master, preview)
   const base = new Graphics().roundRect(0, 0, width, height, 8).fill(0x25272d).stroke({ color: 0x55505f, width: 2 })
   // Neutral scene keeps maps/geometry independent of the application UI.
   world.addChild(base)
@@ -57,19 +195,47 @@ function paint() {
     const texture=token.token_url?tokenTextures.get(token.token_url):undefined
     const rect=manipulation?.id===`token:${token.id}`?manipulation.preview:tokenBounds({...token,...point,...(drag?.mode==='token'&&drag.token?.id===token.id?drag.size:{})},cell,texture)
     const item = new Container(); item.position.set(rect.x+rect.width/2,rect.y+rect.height/2)
-    const visual=new Container();visual.angle=rect.rotation??0;item.addChild(visual)
+    const visual = new Container(), body = new Container()
+    visual.angle = rect.rotation ?? 0
+    body.alpha = (token.settings?.image?.opacity ?? 100) / 100
+    visual.addChild(body)
+    item.addChild(visual)
     if(texture){
-      const image=new Sprite(texture);image.anchor.set(0.5);image.width=rect.width;image.height=rect.height;visual.addChild(image)
+      const image=new Sprite(texture);image.anchor.set(0.5);image.width=rect.width;image.height=rect.height;if(token.settings?.image?.mirrored)image.scale.x*=-1;body.addChild(image)
     }else{
-      visual.addChild(new Graphics().ellipse(0,0,rect.width/2,rect.height/2).fill(token.token_url?0x302538:token.color).stroke({color:0xe7d7ff,width:1/camera.scale}))
+      body.addChild(new Graphics().ellipse(0,0,rect.width/2,rect.height/2).fill(token.token_url?0x302538:token.color).stroke({color:0xe7d7ff,width:1/camera.scale}))
       const initials = new Text({ text: token.name.trim().slice(0,1).toUpperCase(), style: { fontFamily: 'Arial', fontSize: Math.min(rect.width,rect.height)*0.35, fill: '#ffffff', fontWeight: 'bold' } })
-      initials.anchor.set(0.5); visual.addChild(initials)
+      initials.anchor.set(0.5); body.addChild(initials)
     }
     if(props.selected===token.id)visual.addChild(new Graphics().rect(-rect.width/2,-rect.height/2,rect.width,rect.height).stroke({color:0xe0caff,width:2/camera.scale}))
     const label = new Text({ text: token.name, style: { fontFamily: 'Arial', fontSize: 13, fill: token.color, stroke: { color: '#17131e', width: 4 } } })
-    label.anchor.set(0.5, 0); label.scale.set(1 / camera.scale); label.y = (Math.abs(Math.sin((rect.rotation??0)*Math.PI/180))*rect.width+Math.abs(Math.cos((rect.rotation??0)*Math.PI/180))*rect.height)/2 + 8 / camera.scale; item.addChild(label); item.alpha=layer==='mestre' && props.layer!=='mestre'?0.5:1;world.addChild(item)
+    const angle = (rect.rotation ?? 0) * Math.PI / 180
+    const top = (Math.abs(Math.sin(angle)) * rect.width + Math.abs(Math.cos(angle)) * rect.height) / 2
+    label.anchor.set(.5, 0)
+    label.scale.set(1 / camera.scale)
+    const nameOffset = drawTokenStats(item, token, top, rect.width)
+    label.y = top + nameOffset / camera.scale
+    item.addChild(label)
+    drawTokenMarkers(item, token, top, rect.width)
+    item.alpha = layer === 'mestre' && props.layer !== 'mestre' ? .5 : 1
+    world.addChild(item)
   }
   }
+  const effects = new Graphics()
+  for (const area of visibility.dimLights) drawSector(effects, area, 0xffdf89, .10, visibility.blockers)
+  for (const area of visibility.brightLights) drawSector(effects, area, 0xffdf89, .24, visibility.blockers)
+  for (const token of displayed) {
+    for (const aura of token.settings?.auras ?? []) {
+      if (!aura.radius || !aura.opacity) continue
+      const radius = distancePixels(props.scene, aura.radius)
+      if (aura.shape === 'square') effects.rect(token.x - radius, token.y - radius, radius * 2, radius * 2)
+      else effects.circle(token.x, token.y, radius)
+      effects.fill({ color: aura.color, alpha: aura.opacity / 100 })
+    }
+  }
+  const effectsMask = new Graphics().rect(0, 0, width, height).fill(0xffffff)
+  world.addChild(effectsMask, effects)
+  effects.mask = effectsMask
   drawObjects('fundo');drawTokens('fundo')
   if (props.scene.grid_type!=='none') {
     const grid = new Graphics()
@@ -83,6 +249,17 @@ function paint() {
     }
     grid.stroke({ color: props.scene.grid_color, width: 1, alpha: props.scene.grid_opacity }); world.addChild(grid)
   }
+  const structures = new Graphics()
+  for (const barrier of erasing?.preview ?? props.scene.barriers) {
+    if (stroke?.original?.id === barrier.id) continue
+    drawBarrier(structures, barrier, camera.scale, barrier.id === props.wallId, canInteract(barrier))
+  }
+  if (stroke) drawBarrier(structures, stroke.preview, camera.scale, true, false)
+  if (eraserCursor && props.tool === 'walls' && props.wallOptions.brush === 'eraser') {
+    structures.circle(eraserCursor.x, eraserCursor.y, eraserRadius())
+      .fill({ color: 0xff789e, alpha: .22 }).stroke({ color: 0xffafc7, width: 1.5 / camera.scale })
+  }
+  world.addChild(structures)
   drawObjects('geral');drawTokens('geral');drawObjects('mestre');drawTokens('mestre')
   drawHandles()
   if (ruler) {
@@ -91,6 +268,7 @@ function paint() {
     text.scale.set(1 / camera.scale);text.position.set(ruler.end.x + 12 / camera.scale, ruler.end.y - 25 / camera.scale); world.addChild(text)
   }
   app.render()
+  if (fog.value) drawTokenFog(fog.value, props.scene, camera, visibility, fogBuffers, app.screen.width, app.screen.height, props.master)
 }
 function backgroundBounds():Rect|undefined{
   if(props.scene.background_transform)return props.scene.background_transform
@@ -143,7 +321,11 @@ function drawHandles(){
   points.forEach((p,i)=>{if(i===4)g.circle(p.x,p.y,size+1/camera.scale);else g.rect(p.x-size,p.y-size,size*2,size*2);g.fill(0xffffff).stroke({color:0x8052ae,width:1/camera.scale})})
   world.addChild(g)
 }
-function hitToken(at:Point){return [...props.tokens].reverse().find(token=>token.layer===props.layer&&contains(at,tokenBounds(token,props.scene.cell_size,token.token_url?tokenTextures.get(token.token_url):undefined)))}
+function hitToken(at: Point) {
+  if (!tokenPointVisible(at, props.scene.fog?.view ?? tokenVisibility(displayTokens(), props.scene, props.userId, props.master))) return
+  return [...props.tokens].reverse().find(token => token.layer === props.layer &&
+    contains(at, tokenBounds(token, props.scene.cell_size, token.token_url ? tokenTextures.get(token.token_url) : undefined)))
+}
 function handleAt(selected:NonNullable<ReturnType<typeof selectedImage>>,at:Point){
   const radius=selected.kind==='token'?Math.min(10,Math.max(3,Math.min(selected.rect.width,selected.rect.height)*camera.scale/3)):11
   return handles(selected.rect).findIndex(p=>Math.hypot(p.x-at.x,p.y-at.y)<=radius/camera.scale)
@@ -194,11 +376,106 @@ function updateRuler(start: Point, end: Point, free: boolean) {
   const scene = props.scene
   ruler = measureRuler(start, end, scene.cell_size, scene.distance_per_cell, scene.grid_type, scene.width, scene.height, free)
 }
+let stroke: { pointer: number; start: Point; sampled: Point[]; original?: Barrier; preview: Barrier } | undefined
+function canInteract(b: Barrier) {
+  return props.layer === 'geral' && props.tool === 'select' && b.kind !== 'wall' &&
+    (props.master || (b.interactive && props.tokens.some(t => t.layer === 'geral' && t.owner_id === props.userId && inReach(b, t, props.scene.cell_size))))
+}
+function wallPoint(at: Point) {
+  const scene = props.scene
+  const step = props.wallOptions.snap && scene.grid_type === 'square' ? scene.cell_size : 1
+  const limit = (n: number, max: number) => Math.max(0, Math.min(max, Math.round(n / step) * step))
+  return { x: limit(at.x, scene.width), y: limit(at.y, scene.height) }
+}
+let erasing: { pointer: number; partial: boolean; radius: number; path: Point[]; preview: Barrier[] } | undefined
+let eraserCursor: Point | undefined
+function eraserRadius() {
+  return props.wallOptions.partial ? props.scene.cell_size / 2 : Math.min(512, Math.max(1, 8 / camera.scale))
+}
+function eraseTo(at: Point) {
+  eraserCursor = at
+  const gesture = erasing
+  if (gesture) {
+    const { path, radius, partial } = gesture
+    const start = path.at(-1) ?? at
+    const distance = Math.hypot(at.x - start.x, at.y - start.y)
+    const steps = Math.min(512 - path.length, Math.max(1, Math.ceil(distance / (radius * .5))))
+    if (!path.length || distance > .01) {
+      for (let i = 1; i <= steps; i++) {
+        const sample = { x: start.x + (at.x - start.x) * i / steps, y: start.y + (at.y - start.y) * i / steps }
+        path.push(sample)
+        gesture.preview = eraseAt(gesture.preview, sample, radius, partial)
+      }
+    }
+  }
+  paint()
+}
+function cancelDrawing() {
+  if (!stroke && !erasing) return false
+  stroke = undefined
+  erasing = undefined
+  eraserCursor = undefined
+  paint()
+  return true
+}
+function leaveBoard() {
+  if (!erasing && eraserCursor) { eraserCursor = undefined; paint() }
+}
+function beginWall(pointer: number, at: Point) {
+  const start = wallPoint(at)
+  const { brush, kind, interactive, transparent } = props.wallOptions
+  if (brush === 'eraser') {
+    erasing = { pointer, partial: props.wallOptions.partial, radius: eraserRadius(), path: [], preview: props.scene.barriers }
+    eraseTo(at)
+    return
+  }
+  if (brush === 'edit') {
+    const original = hitBarrier(props.scene.barriers, at, 8 / camera.scale)
+    emit('pickWall', original?.id ?? '')
+    if (original) stroke = { pointer, start, sampled: [], original, preview: original }
+  } else {
+    stroke = { pointer, start, sampled: [start], preview: { id: '', kind, interactive, transparent, open: false, points: [start] } }
+  }
+  paint()
+}
+function updateWall(at: Point) {
+  if (!stroke) return
+  const end = wallPoint(at)
+  const { original, start, sampled } = stroke
+  if (original) {
+    stroke.preview = { ...original, points: original.points.map(p => ({ x: p.x + end.x - start.x, y: p.y + end.y - start.y })) }
+  } else {
+    const last = sampled.at(-1)!
+    const points = shape(props.wallOptions.brush, start, end, sampled)
+    stroke.preview.points = points.filter((p, i) => !i || Math.hypot(p.x - points[i-1]!.x,p.y - points[i-1]!.y) >= 1)
+    if (props.wallOptions.brush === 'pencil' && sampled.length < 256 &&
+      Math.hypot(end.x - last.x, end.y - last.y) * camera.scale >= 5) sampled.push(end)
+  }
+  paint()
+}
 function down(event: PointerEvent) {
-  if (drag || manipulation || !app || !host.value) return
+  if (stroke || erasing || drag || manipulation || !app || !host.value) return
   if (![0, 1, 2].includes(event.button)) return
   event.preventDefault(); host.value.focus(); host.value.setPointerCapture(event.pointerId)
   const screen = point(event), at = toWorld(screen, camera)
+  if (event.button === 0 && props.tool === 'walls' && props.master && props.layer === 'fundo') {
+    if (!props.locked) beginWall(event.pointerId, at)
+    return
+  }
+  if (event.button === 0 && props.tool === 'select' && props.layer === 'geral' && !props.locked && !hitToken(at)) {
+    const opening = hitBarrier(props.scene.barriers.filter(canInteract), at, 8 / camera.scale, true)
+    if (opening && (!props.scene.fog || tokenPointVisible(at, props.scene.fog.view))) {
+      emit('wall', { action: 'toggle', id: opening.id, open: opening.open })
+      return
+    }
+  }
+  if (event.button === 2) {
+    rightClick = { x: event.clientX, y: event.clientY, time: performance.now() }
+    const hit = hitToken(at)
+    const contextToken = hit && !props.locked && canMove(hit) ? hit : undefined
+    drag = { pointer: event.pointerId, mode: 'pan', start: screen, camera: { ...camera }, contextToken }
+    return
+  }
   const selected=selectedImage()
   if(selected&&props.tool==='select'&&!props.locked&&event.button===0){
     const handle=handleAt(selected,at)
@@ -224,10 +501,19 @@ function down(event: PointerEvent) {
   paint()
 }
 function move(event: PointerEvent) {
+  if (!drag && props.tool === 'walls' && props.wallOptions.brush === 'eraser') {
+    if (!erasing || erasing.pointer === event.pointerId) eraseTo(toWorld(point(event), camera))
+    return
+  }
+  if (stroke) {
+    if (stroke.pointer === event.pointerId) updateWall(toWorld(point(event), camera))
+    return
+  }
   if(host.value&&!drag&&!manipulation){
     const selected=selectedImage(),at=toWorld(point(event),camera)
     const handle=selected&&!props.locked?handleAt(selected,at):-1
-    host.value.style.cursor=handle===4?'grab':handle>=0?'crosshair':''
+    const overOpening = props.tool === 'select' && hitBarrier(props.scene.barriers.filter(canInteract), at, 8 / camera.scale, true)
+    host.value.style.cursor = props.tool === 'walls' ? 'crosshair' : overOpening ? 'pointer' : handle===4?'grab':handle>=0?'crosshair':''
   }
   if(manipulation){
     if(manipulation.pointer!==event.pointerId)return
@@ -236,14 +522,24 @@ function move(event: PointerEvent) {
   }
   if (!drag || drag.pointer !== event.pointerId) return
   const at = point(event)
-  if (drag.mode === 'pan') { camera.x = drag.camera.x + at.x - drag.start.x; camera.y = drag.camera.y + at.y - drag.start.y }
+  if (drag.mode === 'pan') {
+    const dx = at.x - drag.start.x, dy = at.y - drag.start.y
+    if (drag.contextToken && Math.hypot(dx, dy) >= 4) drag.moved = true
+    if (!drag.contextToken || drag.moved) {
+      camera.x = drag.camera.x + dx
+      camera.y = drag.camera.y + dy
+    }
+  }
   if (drag.mode === 'measure') { drag.position = toWorld(at, camera); updateRuler(drag.start, drag.position, event.altKey) }
   if(drag.mode==='object'||drag.mode==='background'){const atWorld=toWorld(at,camera);drag.position={x:Math.max(0,Math.min(props.scene.width-drag.rect!.width,atWorld.x-drag.offset!.x)),y:Math.max(0,Math.min(props.scene.height-drag.rect!.height,atWorld.y-drag.offset!.y))}}
   if (drag.mode === 'token') {
     const worldPoint = toWorld(at, camera),token=drag.token!
     if(Math.hypot(worldPoint.x-drag.start.x,worldPoint.y-drag.start.y)*camera.scale>=3)drag.moved=true
     if(drag.moved)drag.size=minimumTokenSize(tokenBounds(token,props.scene.cell_size,token.token_url?tokenTextures.get(token.token_url):undefined),props.scene.cell_size,props.scene.grid_type)
-    drag.position = tokenPosition({ x: worldPoint.x - drag.offset!.x, y: worldPoint.y - drag.offset!.y }, props.scene.cell_size, props.scene.snap, props.scene.width, props.scene.height, props.scene.grid_type,drag.size??token)
+    const target = tokenPosition({ x: worldPoint.x - drag.offset!.x, y: worldPoint.y - drag.offset!.y }, props.scene.cell_size, props.scene.snap, props.scene.width, props.scene.height, props.scene.grid_type,drag.size??token)
+    const size = drag.size ?? token
+    const radius = Math.min(size.width ?? props.scene.cell_size, size.height ?? props.scene.cell_size) / 2
+    if (token.layer !== 'geral' || !blocksMove(props.scene.barriers, token, target, radius)) drag.position = target
   }
   paint()
 }
@@ -255,16 +551,48 @@ function updateManipulation(free:boolean){
   paint()
 }
 function up(event: PointerEvent) {
+  if (erasing) {
+    if (erasing.pointer !== event.pointerId) return
+    if (event.type !== 'pointercancel' && !props.locked) {
+      eraseTo(toWorld(point(event), camera))
+      const { path, radius, partial } = erasing
+      emit('wall', { action: 'erase', path, radius, partial })
+    }
+    erasing = undefined
+    paint()
+    return
+  }
+  if (stroke) {
+    if (stroke.pointer !== event.pointerId) return
+    if (event.type !== 'pointercancel' && !props.locked) {
+      updateWall(toWorld(point(event), camera))
+      const { original, preview } = stroke
+      if (original && JSON.stringify(original.points) !== JSON.stringify(preview.points)) {
+        emit('wall', { action: 'edit', id: original.id, barrier: preview })
+      } else if (!original && preview.points.length > 1) emit('wall', { action: 'create', barrier: preview })
+    }
+    stroke = undefined
+    paint()
+    return
+  }
   if(manipulation){if(manipulation.pointer!==event.pointerId)return;const m=manipulation;manipulation=undefined;if(host.value?.hasPointerCapture(event.pointerId))host.value.releasePointerCapture(event.pointerId);if(event.type!=='pointercancel'){if(m.id.startsWith('token:')){if(m.handle===4)emit('rotate',m.id.slice(6),m.preview.rotation??0,m.free);else emit('resize',m.id.slice(6),m.preview)}else emit('transform',m.id,m.preview)};paint();return}
   if (!drag || drag.pointer !== event.pointerId) return
   if(drag.mode==='measure')ruler=undefined
   const finished = drag; drag = undefined
   if (host.value?.hasPointerCapture(event.pointerId)) host.value.releasePointerCapture(event.pointerId)
+  if (event.type !== 'pointercancel' && finished.contextToken && !finished.moved && !props.locked) {
+    const token = props.tokens.find(token => token.id === finished.contextToken?.id)
+    if (token && canMove(token)) {
+      if (rightClick) rightClick = { x: event.clientX, y: event.clientY, time: performance.now() }
+      emit('select', token.id)
+      emit('properties', token.id)
+    }
+  }
   if (event.type !== 'pointercancel' && finished.mode === 'token' && finished.position && (finished.position.x!==finished.token!.x || finished.position.y!==finished.token!.y || (finished.moved&&finished.size&&(finished.size.width!==finished.token!.width||finished.size.height!==finished.token!.height)))) emit('move', finished.token!.id, finished.position)
   if(event.type!=='pointercancel'&&(finished.mode==='object'||finished.mode==='background')&&finished.rect&&finished.position&&(Math.abs(finished.rect.x-finished.position.x)>0.5||Math.abs(finished.rect.y-finished.position.y)>0.5))emit('transform',finished.object?.id||'background',{...finished.rect,...finished.position})
   paint()
 }
-function wheel(event: WheelEvent) { event.preventDefault(); if (!drag && !manipulation) { camera = zoomAt(camera, point(event), camera.scale * Math.exp(-event.deltaY * 0.001)); emit('zoom', Math.round(camera.scale * 100)); paint() } }
+function wheel(event: WheelEvent) { event.preventDefault(); if (!stroke && !erasing && !drag && !manipulation) { camera = zoomAt(camera, point(event), camera.scale * Math.exp(-event.deltaY * 0.001)); emit('zoom', Math.round(camera.scale * 100)); paint() } }
 function zoomBy(factor: number) { if (!host.value) return; camera = zoomAt(camera, { x: host.value.clientWidth / 2, y: host.value.clientHeight / 2 }, camera.scale * factor); emit('zoom', Math.round(camera.scale * 100)); paint() }
 function center() {
   if (!host.value) return
@@ -277,6 +605,11 @@ function keyboard(event: KeyboardEvent) {
   if(event.key==='Alt'&&drag?.mode==='measure'){event.preventDefault();updateRuler(drag.start,drag.position??drag.start,event.altKey);paint();return}
   if(event.key==='Alt'&&manipulation){event.preventDefault();updateManipulation(event.altKey);return}
   if(event.type==='keyup')return
+  if (props.tool === 'walls') {
+    if (event.key === 'Escape') { cancelDrawing(); emit('pickWall', ''); paint() }
+    if (event.key === 'Delete' && props.wallId && !props.locked) emit('wall', {action:'remove', id:props.wallId})
+    return
+  }
   if(event.key==='Delete'){
     if(event.repeat||event.ctrlKey||event.metaKey||event.altKey||!props.master||props.locked||drag||manipulation||props.tool!=='select')return
     const token=props.tokens.find(t=>t.id===props.selected&&t.layer===props.layer)
@@ -286,6 +619,13 @@ function keyboard(event: KeyboardEvent) {
   }
   if (event.key === 'Escape') { manipulation=undefined;drag=undefined;ruler = undefined; emit('select', ''); paint(); return }
   const token = props.tokens.find(t => t.id === props.selected)
+  if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+    if (token && token.layer === props.layer && !props.locked && canMove(token)) {
+      event.preventDefault()
+      emit('properties', token.id)
+    }
+    return
+  }
   const directions: Record<string, Point> = { ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 }, ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 } }
   const direction = directions[event.key]
   if (!token || token.layer!==props.layer || !direction || !canMove(token) || props.locked) return
@@ -304,10 +644,13 @@ watch(() => props.scene.grid_type, () => {
   app.stage.addChild(world)
   paint()
 }, {flush:'post'})
-watch(() => [props.tokens, props.objects, props.scene, props.selected,props.layer], paint, { deep: true })
+watch(() => [props.tokens, props.objects, props.scene, props.selected,props.layer,props.highlightSight,props.wallId], paint, { deep: true })
 watch([()=>props.scene.width,()=>props.scene.height],()=>{manipulation=undefined;drag=undefined;center()})
-watch(() => [props.tool,props.layer], () => { manipulation=undefined;drag = undefined; paint() })
+watch(() => [props.tool,props.layer,props.wallOptions.brush,props.wallOptions.partial], () => { stroke=undefined; erasing=undefined; eraserCursor=undefined; manipulation=undefined;drag = undefined; paint() })
 onMounted(async () => {
+  document.addEventListener('contextmenu', preventBrowserMenu, true)
+  document.addEventListener('pointerdown', resetRightClick, true)
+  for (let index = 0; index < 4; index++) fogBuffers.push(document.createElement('canvas'))
   const instance = new Application()
   try {
     await instance.init({ width: host.value?.clientWidth || 800, height: host.value?.clientHeight || 600, background: '#15141c', antialias: true, autoDensity: true, resolution: Math.min(devicePixelRatio, 2), autoStart: false })
@@ -324,8 +667,8 @@ onMounted(async () => {
     host.value!.addEventListener('wheel', wheel, { passive: false }); center(); void loadBackground();void loadObjects();void loadTokenImages()
   } catch { failure.value = 'Não foi possível iniciar o cenário. Verifique se a aceleração gráfica do navegador está habilitada e recarregue a página.' }
 })
-onBeforeUnmount(() => { disposed = true;tokenVersion++;tokenAbort?.abort(); backgroundVersion++; backgroundAbort?.abort();objectVersion++;objectAbort?.abort(); observer?.disconnect(); host.value?.removeEventListener('wheel', wheel); if (app) app.destroy(true, { children: true }); backgroundTexture?.destroy(true);for(const texture of objectTextures.values())texture.destroy(true);for(const texture of tokenTextures.values())texture.destroy(true) })
-defineExpose({ zoomBy, center, placementPoint, focus:()=>host.value?.focus() })
+onBeforeUnmount(() => { document.removeEventListener('contextmenu', preventBrowserMenu, true); document.removeEventListener('pointerdown', resetRightClick, true); disposed = true;tokenVersion++;tokenAbort?.abort(); backgroundVersion++; backgroundAbort?.abort();objectVersion++;objectAbort?.abort(); observer?.disconnect(); host.value?.removeEventListener('wheel', wheel); if (app) app.destroy(true, { children: true }); backgroundTexture?.destroy(true);for(const texture of objectTextures.values())texture.destroy(true);for(const texture of tokenTextures.values())texture.destroy(true) })
+defineExpose({ cancelDrawing, zoomBy, center, placementPoint, focus:()=>host.value?.focus() })
 </script>
-<template><div ref="host" class="pixi-board" :class="`tool-${tool}`" tabindex="0" role="application" aria-label="Cenário da mesa. Arraste para navegar, use a roda para zoom. Selecione um token e use as setas para movê-lo ou Delete para excluir. Imagens: cantos mantêm proporção no grid; Alt permite tamanho livre." @dragover="dragOver" @drop="dropCharacter" @pointerdown="down" @pointermove="move" @pointerup="up" @pointercancel="up" @contextmenu.prevent @dblclick="doubleClick" @keydown="keyboard" @keyup="keyboard"><p v-if="failure" role="alert" class="board-failure">{{ failure }}</p><p v-if="backgroundLoading" class="background-status" role="status">Carregando imagem…</p><p v-if="tokenImageError" class="background-status" role="alert">{{ tokenImageError }}</p><p v-if="backgroundError" class="background-status" role="alert">{{ backgroundError }}</p></div></template>
-<style scoped>.pixi-board{width:100%;height:100%;overflow:hidden;touch-action:none;outline:none;position:relative}.pixi-board:focus-visible{box-shadow:inset 0 0 0 2px #b48ce9}.pixi-board :deep(canvas){display:block}.tool-pan{cursor:grab}.tool-measure{cursor:crosshair}.board-failure{padding:40px;color:#ffd1d8;max-width:500px}.background-status{position:absolute;bottom:65px;left:20px;background:#2d203c;color:#e0caef;font-size:11px;padding:10px;border-radius:6px;z-index:2}</style>
+<template><div ref="host" class="pixi-board" :class="`tool-${tool}`" tabindex="0" role="application" aria-label="Cenário da mesa. Arraste para navegar, use a roda para zoom. Selecione um token e use as setas para movê-lo ou Delete para excluir. Imagens: cantos mantêm proporção no grid; Alt permite tamanho livre." @dragover="dragOver" @drop="dropCharacter" @pointerdown="down" @pointermove="move" @pointerleave="leaveBoard" @pointerup="up" @pointercancel="up" @contextmenu.prevent @dblclick="doubleClick" @keydown="keyboard" @keyup="keyboard"><p v-if="failure" role="alert" class="board-failure">{{ failure }}</p><p v-if="backgroundLoading" class="background-status" role="status">Carregando imagem…</p><p v-if="tokenImageError" class="background-status" role="alert">{{ tokenImageError }}</p><p v-if="backgroundError" class="background-status" role="alert">{{ backgroundError }}</p></div><canvas ref="fog" class="board-fog" hidden aria-hidden="true"></canvas></template>
+<style scoped>.pixi-board{width:100%;height:100%;overflow:hidden;touch-action:none;outline:none;position:relative}.pixi-board:focus-visible{box-shadow:inset 0 0 0 2px #b48ce9}.pixi-board :deep(canvas){display:block}.board-fog{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.board-fog[hidden]{display:none}.tool-pan{cursor:grab}.tool-measure{cursor:crosshair}.board-failure{padding:40px;color:#ffd1d8;max-width:500px}.background-status{position:absolute;bottom:65px;left:20px;background:#2d203c;color:#e0caef;font-size:11px;padding:10px;border-radius:6px;z-index:2}</style>
