@@ -15,3 +15,5 @@ Em `geometry.ts`, `movementRuler` reutiliza a medição da régua manual. Uma di
 ## Verificação
 
 Passaram os 43 testes de `pnpm --filter @vtt/web test`, incluindo os passos em quadrados, a vizinhança dos hexágonos e a distância livre. Passaram também `pnpm --filter @vtt/web typecheck` e `pnpm build`.
+
+Passou `pnpm --filter @vtt/api test:browser` no Chromium. O jogador arrastou em linha reta e na diagonal. O teste contou as células, conferiu o texto da distância e a ausência da régua na sessão do mestre. Confirmou o cancelamento por Esc sem movimento e a remoção da prévia ao soltar.
