@@ -23,3 +23,5 @@ Passou `pnpm --filter @vtt/api test:browser` no Chromium. O jogador arrastou em 
 Selecione Medir distância e clique na amostra abaixo do botão. Confirmar a cor salva a preferência na conta. A mesma cor vale na régua manual, no arraste e nas células destacadas, inclusive em outras mesas. O seletor desaparece ao trocar de ferramenta. O fundo da medida mantém contraste para cores claras e escuras.
 
 O servidor usa o ID da sessão para atualizar apenas a coluna `users.ruler_color`. Contas novas e existentes começam com o dourado da régua. A lista de participantes não recebe a preferência.
+
+Validação da cor pessoal — passaram 43 testes unitários, tipagem, builds e integração de cenários. A API recusou formatos inválidos e preservou a preferência de outra conta. O Chromium conferiu a posição do seletor, a cor da linha por pixels, o destaque durante o arraste e a preferência após recarregar.
