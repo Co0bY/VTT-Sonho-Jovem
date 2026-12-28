@@ -17,3 +17,9 @@ Em `geometry.ts`, `movementRuler` reutiliza a medição da régua manual. Uma di
 Passaram os 43 testes de `pnpm --filter @vtt/web test`, incluindo os passos em quadrados, a vizinhança dos hexágonos e a distância livre. Passaram também `pnpm --filter @vtt/web typecheck` e `pnpm build`.
 
 Passou `pnpm --filter @vtt/api test:browser` no Chromium. O jogador arrastou em linha reta e na diagonal. O teste contou as células, conferiu o texto da distância e a ausência da régua na sessão do mestre. Confirmou o cancelamento por Esc sem movimento e a remoção da prévia ao soltar.
+
+## Cor pessoal da régua
+
+Selecione Medir distância e clique na amostra abaixo do botão. Confirmar a cor salva a preferência na conta. A mesma cor vale na régua manual, no arraste e nas células destacadas, inclusive em outras mesas. O seletor desaparece ao trocar de ferramenta. O fundo da medida mantém contraste para cores claras e escuras.
+
+O servidor usa o ID da sessão para atualizar apenas a coluna `users.ruler_color`. Contas novas e existentes começam com o dourado da régua. A lista de participantes não recebe a preferência.

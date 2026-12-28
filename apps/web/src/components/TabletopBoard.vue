@@ -10,7 +10,7 @@ import { tokenBarColor, tokenConditions } from '../tabletop/token-settings'
 import { distancePixels, drawTokenFog, tokenVisibility, tokenPointVisible, type Sector } from '../tabletop/token-vision'
 import type { Scene, Token, Tool, Layer, SceneObject, Rect } from '../tabletop/types'
 import { minimumTokenSize, rotationAngle, tokenBounds, hexGridSegments, imagePoint, imageContains, resizeImage, toWorld, zoomAt, tokenPosition, measureRuler, type Camera, type Point } from '../tabletop/geometry'
-const props = defineProps<{ scene: Scene; wallOptions: WallOptions; wallId: string; tokens: Token[]; objects: SceneObject[]; layer: Layer; userId: string; master: boolean; tool: Tool; selected: string; locked: boolean }>()
+const props = defineProps<{ scene: Scene; rulerColor: string; wallOptions: WallOptions; wallId: string; tokens: Token[]; objects: SceneObject[]; layer: Layer; userId: string; master: boolean; tool: Tool; selected: string; locked: boolean }>()
 const emit = defineEmits<{ wall: [action: WallAction]; pickWall: [id: string]; move: [id: string, point: Point]; select: [id: string]; properties: [id: string]; zoom: [percent: number]; transform: [id:string,rect:Rect]; edit: [id:string,rect:Rect]; remove: [id:string]; place:[id:string,point:Point]; resize:[id:string,rect:Rect]; rotate:[id:string,rotation:number,free:boolean] }>()
 const host = ref<HTMLDivElement>(), fog = ref<HTMLCanvasElement>(), failure = ref(''), backgroundError = ref(''), backgroundLoading = ref(false)
 let backgroundTexture: Texture | undefined, backgroundAbort: AbortController | undefined, backgroundVersion = 0
@@ -277,7 +277,12 @@ function paint() {
   wallMarker = guides ? world.addChild(new Graphics()) : undefined
   updateWallMarker()
   if (ruler) {
-    world.addChild(new Graphics().moveTo(ruler.start.x, ruler.start.y).lineTo(ruler.end.x, ruler.end.y).stroke({ color: 0xe5be75, width: 3 / camera.scale }).circle(ruler.start.x, ruler.start.y, 4 / camera.scale).fill(0xe5be75).circle(ruler.end.x, ruler.end.y, 4 / camera.scale).fill(0xe5be75))
+    const line = new Graphics()
+    for (const [color, width] of [['#281b31', 5], [props.rulerColor, 3]] as const) {
+      line.moveTo(ruler.start.x, ruler.start.y).lineTo(ruler.end.x, ruler.end.y).stroke({ color, width: width / camera.scale })
+    }
+    for (const point of [ruler.start, ruler.end]) line.circle(point.x, point.y, 4 / camera.scale).fill(props.rulerColor)
+    world.addChild(line)
     const text = new Text({ text: `${ruler.value.toLocaleString('pt-BR', {maximumFractionDigits: 6})} ${props.scene.distance_unit}`, style: { fontFamily: 'Arial', fontSize: 15, fill: '#ffe0a1', stroke: { color: '#17131e', width: 5 } } })
     text.scale.set(1 / camera.scale);text.position.set(ruler.end.x + 12 / camera.scale, ruler.end.y - 25 / camera.scale); world.addChild(text)
   }
@@ -704,7 +709,7 @@ watch(() => props.scene.grid_type, () => {
   app.stage.addChild(world)
   paint()
 }, {flush:'post'})
-watch(() => [props.tokens, props.objects, props.scene, props.selected,props.layer,props.wallId], paint, { deep: true })
+watch(() => [props.tokens, props.objects, props.scene, props.selected,props.layer,props.wallId,props.rulerColor], paint, { deep: true })
 watch([()=>props.scene.width,()=>props.scene.height],()=>{manipulation=undefined;drag=undefined;center()})
 watch(() => [props.tool,props.layer,props.wallOptions.brush,props.wallOptions.partial], () => { stroke=undefined; erasing=undefined; eraserCursor=undefined; manipulation=undefined;drag = undefined; paint() })
 onMounted(async () => {
@@ -740,6 +745,6 @@ onBeforeUnmount(() => {
 defineExpose({ cancelDrawing, zoomBy, center, placementPoint, focus:()=>host.value?.focus() })
 </script>
 <template><div ref="host" class="pixi-board" :class="`tool-${tool}`" tabindex="0" role="application" aria-label="Cenário da mesa. Arraste para navegar, use a roda para zoom. Selecione um token e use as setas para movê-lo ou Delete para excluir. Imagens: cantos mantêm proporção no grid; Alt permite tamanho livre." @dragover="dragOver" @drop="dropCharacter" @pointerdown="down" @pointermove="move" @pointerleave="leaveBoard" @pointerup="up" @pointercancel="up" @lostpointercapture="cancelTokenDrag" @contextmenu.prevent @dblclick="doubleClick" @keydown="keyboard" @keyup="keyboard"><p v-if="failure" role="alert" class="board-failure">{{ failure }}</p><p v-if="backgroundLoading" class="background-status" role="status">Carregando imagem…</p><p v-if="tokenImageError" class="background-status" role="alert">{{ tokenImageError }}</p><p v-if="backgroundError" class="background-status" role="alert">{{ backgroundError }}</p></div><canvas ref="fog" class="board-fog" hidden aria-hidden="true"></canvas>
-  <MovementRuler v-if="movement" v-bind="movement" :scene="scene" />
+  <MovementRuler v-if="movement" v-bind="movement" :color="rulerColor" :scene="scene" />
 </template>
 <style scoped>.pixi-board{width:100%;height:100%;overflow:hidden;touch-action:none;outline:none;position:relative}.pixi-board:focus-visible{box-shadow:inset 0 0 0 2px #b48ce9}.pixi-board :deep(canvas){display:block}.board-fog{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.board-fog[hidden]{display:none}.tool-pan{cursor:grab}.tool-measure{cursor:crosshair}.board-failure{padding:40px;color:#ffd1d8;max-width:500px}.background-status{position:absolute;bottom:65px;left:20px;background:#2d203c;color:#e0caef;font-size:11px;padding:10px;border-radius:6px;z-index:2}</style>

@@ -23,7 +23,7 @@ export type Scene = {
 export type Member = { id: string; name: string; role: string }
 export type Message = { id: string; content: string; author: string; user_id: string; created_at: string; roll: null | { expression: string; rolls: number[]; modifier: number; total: number } | { expression:string; groups:{expression:string;rolls:number[];reduction:Reduction|'sucesso'|null;total:number|null;success?:{min:number;max:number;hits:number;misses:number}}[];combine:Reduction|null;total:number|null } }
 export type ChatPage = { messages: Message[]; hasOlderMessages: boolean }
-export type Tabletop = { campaign: { id: string; name: string; system: string; description: string }; user: { id: string; name: string }; role: string; characters:Character[]; character_folders:CharacterFolder[]; folders:SceneFolder[]; scene: Scene; scenes: Scene[]; tokens: Token[]; objects: SceneObject[]; messages: Message[]; hasOlderMessages?: boolean; members: Member[] }
+export type Tabletop = { campaign: { id: string; name: string; system: string; description: string }; user: { id: string; name: string; ruler_color: string }; role: string; characters:Character[]; character_folders:CharacterFolder[]; folders:SceneFolder[]; scene: Scene; scenes: Scene[]; tokens: Token[]; objects: SceneObject[]; messages: Message[]; hasOlderMessages?: boolean; members: Member[] }
 export type Tool = 'walls' | 'select' | 'pan' | 'measure'
 
 export type CharacterCard = Pick<Character,'id'|'name'|'color'|'appearance_url'|'token_url'> & {description:string}
