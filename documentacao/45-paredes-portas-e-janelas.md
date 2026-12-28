@@ -62,3 +62,5 @@ Passaram `pnpm --filter @vtt/web test` (39 testes, incluindo círculo com tokens
 Antes, os pontos apareciam apenas na seleção e o editor consultava Ctrl somente ao clicar. Agora, em Linha ou Editar, o mestre vê as extremidades e os pontos centrais das paredes. Pare o cursor sobre uma parede e segure Ctrl. O círculo verde indica onde Ctrl + clique vai inserir o ponto. A tecla é acompanhada na janela para funcionar mesmo após usar a barra lateral.
 
 Com Linha, solte Ctrl e comece ou termine o traço a até nove pixels de um ponto. O editor usa a coordenada exata mais próxima antes de aplicar o grid. Assim o encaixe permanece previsível ao mudar o zoom. Cada linha continua independente ao mover ou apagar. A borracha mantém seu comportamento próprio.
+
+Validação de encaixe e visão automática em `fa651ee` — passaram 40 testes unitários, tipagem, builds e a suíte Chromium. O navegador verificou os pixels das extremidades e da prévia com Ctrl, as coordenadas salvas nas duas pontas e o contorno ao selecionar. A checagem da sombra leve agora desfaz a seleção antes de medir a névoa, pois a prévia deixa nítida a área visível.
