@@ -11,3 +11,5 @@ Em `map-pings.ts`, a API usa o cenário ativo e a cor da sessão autenticada. Ma
 ## Verificação
 
 Passaram os 43 testes unitários, a checagem de tipos e os builds. A integração de cenários conferiu permissões, coordenadas, cor da conta, isolamento de mesas e substituição do último ping.
+
+Passou a suíte de navegador em Chromium com duas sessões. Clique curto e arraste não sinalizaram o mapa. Uma pressão longa marcou o ponto esperado, exibiu a mesma cor para jogador e mestre e expirou automaticamente.
