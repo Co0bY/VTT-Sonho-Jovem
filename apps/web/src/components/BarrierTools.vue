@@ -33,6 +33,7 @@ function update() {
         <p>{{ settings.partial ? 'Arraste para abrir um vão da largura de uma célula. Portas e janelas são apagadas por inteiro.' : 'Clique ou arraste para apagar estruturas inteiras.' }} Esc cancela o gesto.</p>
       </template>
       <p v-else-if="settings.brush === 'edit'">Arraste a linha para mover. Na parede, arraste um ponto para esticar ou o meio para dobrar. Ctrl + clique na linha adiciona um ponto. Delete exclui.</p>
+      <p v-else-if="settings.brush === 'line'">Aproxime o início ou o fim da linha de um ponto para encaixar. Ctrl mostra onde inserir um ponto na parede. Clique com Ctrl para criar.</p>
       <p v-else>Arraste no mapa para desenhar. Use o botão direito para mover a câmera.</p>
       <label v-if="square && settings.brush !== 'eraser'"><input type="checkbox" v-model="settings.snap"> Encaixar nos vértices do grid</label>
     </fieldset>

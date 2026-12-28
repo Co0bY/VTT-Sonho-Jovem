@@ -180,6 +180,33 @@ async function main() {
   await wallPanel.getByRole('button',{name:'Linha',exact:true}).click()
   await drawWall(wallX-100,wallY,200,0)
   await until(async()=> (await snapshot()).scene.barriers.length===1)
+  await until(()=>eraser.isEnabled())
+  const baseWall=(await snapshot()).scene.barriers[0]
+  const pointShot=async x=>page.screenshot({clip:{x:x-10,y:wallY-10,width:20,height:20}})
+  assert.ok(await screenshotHasColor(page,await pointShot(wallX-100),[245,234,255],12),'Extremidade sem selecionar')
+  await page.mouse.move(wallX+50,wallY)
+  await page.keyboard.down('Control')
+  assert.ok(await screenshotHasColor(page,await pointShot(wallX+50),[121,255,229],25),'Prévia de Ctrl sem mover o mouse')
+  await page.mouse.click(wallX+50,wallY)
+  await page.keyboard.up('Control')
+  await until(async()=> (await snapshot()).scene.barriers[0].points.length===3)
+  await undoButton.click()
+  await until(async()=> (await snapshot()).scene.barriers[0].points.length===2)
+  await until(()=>eraser.isEnabled())
+  await drawWall(wallX-96,wallY+4,100,70)
+  await until(async()=> (await snapshot()).scene.barriers.length===2)
+  const branch=(await snapshot()).scene.barriers[1]
+  assert.deepEqual(branch.points[0],baseWall.points[0])
+  await until(()=>eraser.isEnabled())
+  await drawWall(wallX+8,wallY+74,-5,-70)
+  await until(async()=> (await snapshot()).scene.barriers.length===3)
+  const link=(await snapshot()).scene.barriers[2]
+  assert.deepEqual(link.points[0],branch.points[1])
+  assert.deepEqual(link.points[1],{x:(baseWall.points[0].x+baseWall.points[1].x)/2,y:baseWall.points[0].y})
+  for(const count of [2,1]){
+    await undoButton.click()
+    await until(async()=> (await snapshot()).scene.barriers.length===count)
+  }
   await eraser.click()
   await wallPanel.getByLabel('Apagar só um trecho da parede').check()
   await page.mouse.click(wallX,wallY)
@@ -444,15 +471,16 @@ async function main() {
   await diceCanvas.waitFor({state:'detached'})
   assert.equal(await composer.evaluate(el=>document.activeElement===el),true)
   const outline=page.getByLabel('Destacar visão',{exact:true})
-  assert.ok(await outline.isChecked())
+  assert.equal(await outline.count(),0)
   const masterFog=page.locator('.board-fog')
   await masterFog.waitFor({state:'visible'})
   assert.ok(await masterFog.evaluate(canvas=>{
     const data=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data
     return data.some((v,i)=>i%4===3&&v>160&&data[i-2]>220&&data[i-3]<130)
   }),'Contorno da visão do token selecionado')
-  await outline.uncheck()
+  await page.mouse.click(testOrigin.x+200*testScale,testOrigin.y+200*testScale)
   await masterFog.waitFor({state:'hidden'})
+
   async function setBattleFog(enabled) {
     await page.getByRole('button',{name:'Cenários',exact:true}).click()
     await page.getByRole('button',{name:'Editar Cenário principal',exact:true}).click()

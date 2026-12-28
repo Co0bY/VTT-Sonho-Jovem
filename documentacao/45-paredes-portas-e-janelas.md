@@ -56,3 +56,9 @@ Em **Editar**, arraste o ponto claro de um vértice para esticar. Arraste a alç
 A função `stretch` em `apps/web/src/tabletop/barriers.ts` mantém as duas cópias do primeiro ponto juntas para preservar o fechamento. Em `apps/api/src/barrier-geometry.ts`, `sightBlockers` usa a área com sinal para descobrir o sentido do contorno. Um corte da borracha parcial desativa a opção nas partes abertas. Os dados ficam no JSON das paredes, sem migração.
 
 Passaram `pnpm --filter @vtt/web test` (39 testes, incluindo círculo com tokens dentro e atrás), `pnpm --filter @vtt/web typecheck`, `pnpm build` e `pnpm --filter @vtt/api test:browser` no Chromium. O primeiro teste de arraste consultava o banco antes de terminar a atualização visual. Agora aguarda os controles ficarem disponíveis entre gestos, preservando as verificações de coordenadas, fechamento e desfazer.
+
+### Encaixar linhas sem selecionar a parede
+
+Antes, os pontos apareciam apenas na seleção e o editor consultava Ctrl somente ao clicar. Agora, em Linha ou Editar, o mestre vê as extremidades e os pontos centrais das paredes. Pare o cursor sobre uma parede e segure Ctrl. O círculo verde indica onde Ctrl + clique vai inserir o ponto. A tecla é acompanhada na janela para funcionar mesmo após usar a barra lateral.
+
+Com Linha, solte Ctrl e comece ou termine o traço a até nove pixels de um ponto. O editor usa a coordenada exata mais próxima antes de aplicar o grid. Assim o encaixe permanece previsível ao mudar o zoom. Cada linha continua independente ao mover ou apagar. A borracha mantém seu comportamento próprio.

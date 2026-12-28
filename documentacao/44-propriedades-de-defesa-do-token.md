@@ -78,7 +78,7 @@ O mestre pode ativar a névoa por cenário. A memória pertence ao jogador e ao 
 
 1. Em **Cenários**, crie ou edite o cenário, marque **Névoa de batalha** e salve. Ela começa desligada para cenários antigos e novos.
 2. Coloque um token na camada Geral e atribua o controle ao jogador. Em **Visão e luz**, marque **Possui visão** e configure alcances e ângulo. No modo **Escuridão**, áreas sem fontes de luz usam o alcance **Na escuridão**. O token sempre revela meio quadrado de raio na origem.
-3. Selecione o token como mestre. **Destacar visão** liga ou desliga o contorno verde-água da área efetiva. A prévia acompanha a rotação e o arraste. Ela não grava exploração para os jogadores.
+3. Selecione o token como mestre. O contorno verde-água da área efetiva aparece automaticamente e some ao desfazer a seleção. A opção Possui visão continua nas propriedades do token. A prévia acompanha a rotação e o arraste. Ela não grava exploração para os jogadores.
 4. Entre como jogador. A região desconhecida fica preta, a explorada recebe preto com 58% de opacidade e a visão atual fica livre. O mestre recebe apenas 20% de sombra. Desligar a névoa preserva o histórico.
 
 ### Decisões e limites
@@ -93,7 +93,7 @@ Passaram os builds da API e da web, a tipagem e os 31 testes unitários. A integ
 
 ## Iluminação ambiente do cenário
 
-Em **Cenários**, ao criar ou editar um mapa, selecione **Iluminação ambiente**. A explicação abaixo das três opções acompanha a seleção. Ative **Névoa de batalha** para limitar o mapa dos jogadores. Com a névoa desligada, o mestre ainda pode conferir os alcances com **Destacar visão**.
+Em **Cenários**, ao criar ou editar um mapa, selecione **Iluminação ambiente**. A explicação abaixo das três opções acompanha a seleção. Ative **Névoa de batalha** para limitar o mapa dos jogadores. Com a névoa desligada, o mestre ainda pode conferir os alcances selecionando o token.
 
 | Ambiente | Alcance do token | Efeito das fontes locais |
 | --- | --- | --- |

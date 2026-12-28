@@ -56,6 +56,22 @@ function grips(points: Point[], scale: number): Grip[] {
   return result
 }
 
+export function connectionPoint(walls: Barrier[], at: Point, scale: number) {
+  let nearest: Point | undefined
+  let limit = 9
+  for (const wall of walls) {
+    if (wall.kind !== 'wall') continue
+    for (const { point } of grips(wall.points, scale)) {
+      const distance = Math.hypot(point.x - at.x, point.y - at.y) * scale
+      if (distance <= limit) {
+        nearest = point
+        limit = distance
+      }
+    }
+  }
+  return nearest
+}
+
 export function wallGrip(points: Point[], at: Point, scale: number, control: boolean) {
   const distance = (p: Point) => Math.hypot(p.x - at.x, p.y - at.y)
   const nearest = grips(points, scale).filter(g => distance(g.point) * scale <= 7 && (!control || !g.insert))
@@ -89,7 +105,7 @@ export function hitBarrier(barriers: Barrier[], at: Point, tolerance: number, in
   })
 }
 
-export function drawBarrier(g: Graphics, b: Barrier, scale: number, selected: boolean, handle: boolean) {
+export function drawBarrier(g: Graphics, b: Barrier, scale: number, selected: boolean, handle: boolean, showPoints = selected) {
   const points = barrierPoints(b)
   const color = selected ? 0xffffff : { wall: 0xb3a5c7, door: 0xf1b566, window: 0x6ae3f3 }[b.kind]
   const width = Math.max(3 / scale, 4)
@@ -106,7 +122,7 @@ export function drawBarrier(g: Graphics, b: Barrier, scale: number, selected: bo
     if (b.kind === 'window' || b.transparent) path(points).stroke({ width: width / 3, color: 0x235269 })
   }
   if (b.kind === 'door') g.circle(points[0]!.x, points[0]!.y, width).fill(0x322436).stroke({ color, width: 1.5 / scale })
-  if (selected && b.kind === 'wall') {
+  if (showPoints && b.kind === 'wall') {
     for (const { point, insert } of grips(points, scale)) {
       g.circle(point.x, point.y, (insert ? 3.5 : 4.5) / scale)
         .fill(insert ? 0x38264b : 0xf5eaff).stroke({ color: insert ? 0xd8afff : 0x593483, width: 1.5 / scale })

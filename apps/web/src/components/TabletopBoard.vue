@@ -3,13 +3,13 @@ import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { Application, Container, Graphics, Text, Texture, Sprite } from 'pixi.js'
 import { eraseAt } from '../../../api/src/eraser'
 import { clippedSector } from '../tabletop/wall-vision'
-import { wallGrip, stretch, drawBarrier, hitBarrier, shape, type Barrier, type WallOptions, type WallAction } from '../tabletop/barriers'
+import { connectionPoint, wallGrip, stretch, drawBarrier, hitBarrier, shape, type Barrier, type WallOptions, type WallAction } from '../tabletop/barriers'
 import { blocksMove, inReach, type Segment } from '../../../api/src/barrier-geometry'
 import { tokenBarColor, tokenConditions } from '../tabletop/token-settings'
 import { distancePixels, drawTokenFog, tokenVisibility, tokenPointVisible, type Sector } from '../tabletop/token-vision'
 import type { Scene, Token, Tool, Layer, SceneObject, Rect } from '../tabletop/types'
 import { minimumTokenSize, rotationAngle, tokenBounds, hexGridSegments, imagePoint, imageContains, resizeImage, toWorld, zoomAt, tokenPosition, measureRuler, type Camera, type Point } from '../tabletop/geometry'
-const props = defineProps<{ scene: Scene; wallOptions: WallOptions; wallId: string; highlightSight: boolean; tokens: Token[]; objects: SceneObject[]; layer: Layer; userId: string; master: boolean; tool: Tool; selected: string; locked: boolean }>()
+const props = defineProps<{ scene: Scene; wallOptions: WallOptions; wallId: string; tokens: Token[]; objects: SceneObject[]; layer: Layer; userId: string; master: boolean; tool: Tool; selected: string; locked: boolean }>()
 const emit = defineEmits<{ wall: [action: WallAction]; pickWall: [id: string]; move: [id: string, point: Point]; select: [id: string]; properties: [id: string]; zoom: [percent: number]; transform: [id:string,rect:Rect]; edit: [id:string,rect:Rect]; remove: [id:string]; place:[id:string,point:Point]; resize:[id:string,rect:Rect]; rotate:[id:string,rotation:number,free:boolean] }>()
 const host = ref<HTMLDivElement>(), fog = ref<HTMLCanvasElement>(), failure = ref(''), backgroundError = ref(''), backgroundLoading = ref(false)
 let backgroundTexture: Texture | undefined, backgroundAbort: AbortController | undefined, backgroundVersion = 0
@@ -164,7 +164,7 @@ function paint() {
   world.position.set(camera.x, camera.y); world.scale.set(camera.scale)
   const { width, height, cell_size: cell } = props.scene
   const displayed = displayTokens()
-  const preview = props.master && props.highlightSight ? props.selected : undefined
+  const preview = props.master ? props.selected : undefined
   const visibility = props.scene.fog?.view ?? tokenVisibility(displayed, props.scene, props.userId, props.master, preview)
   const base = new Graphics().roundRect(0, 0, width, height, 8).fill(0x25272d).stroke({ color: 0x55505f, width: 2 })
   // Neutral scene keeps maps/geometry independent of the application UI.
@@ -250,9 +250,11 @@ function paint() {
     grid.stroke({ color: props.scene.grid_color, width: 1, alpha: props.scene.grid_opacity }); world.addChild(grid)
   }
   const structures = new Graphics()
+  const guides = props.master && props.tool === 'walls' && props.layer === 'fundo' &&
+    props.wallOptions.brush !== 'eraser' && (controlHeld || ['line', 'edit'].includes(props.wallOptions.brush))
   for (const barrier of erasing?.preview ?? props.scene.barriers) {
     if (stroke?.original?.id === barrier.id) continue
-    drawBarrier(structures, barrier, camera.scale, barrier.id === props.wallId, canInteract(barrier))
+    drawBarrier(structures, barrier, camera.scale, barrier.id === props.wallId, canInteract(barrier), guides || barrier.id === props.wallId)
   }
   if (stroke) drawBarrier(structures, stroke.preview, camera.scale, true, false)
   if (eraserCursor && props.tool === 'walls' && props.wallOptions.brush === 'eraser') {
@@ -262,6 +264,8 @@ function paint() {
   world.addChild(structures)
   drawObjects('geral');drawTokens('geral');drawObjects('mestre');drawTokens('mestre')
   drawHandles()
+  wallMarker = guides ? world.addChild(new Graphics()) : undefined
+  updateWallMarker()
   if (ruler) {
     world.addChild(new Graphics().moveTo(ruler.start.x, ruler.start.y).lineTo(ruler.end.x, ruler.end.y).stroke({ color: 0xe5be75, width: 3 / camera.scale }).circle(ruler.start.x, ruler.start.y, 4 / camera.scale).fill(0xe5be75).circle(ruler.end.x, ruler.end.y, 4 / camera.scale).fill(0xe5be75))
     const text = new Text({ text: `${ruler.value.toLocaleString('pt-BR', {maximumFractionDigits: 6})} ${props.scene.distance_unit}`, style: { fontFamily: 'Arial', fontSize: 15, fill: '#ffe0a1', stroke: { color: '#17131e', width: 5 } } })
@@ -381,7 +385,34 @@ function canInteract(b: Barrier) {
   return props.layer === 'geral' && props.tool === 'select' && b.kind !== 'wall' &&
     (props.master || (b.interactive && props.tokens.some(t => t.layer === 'geral' && t.owner_id === props.userId && inReach(b, t, props.scene.cell_size))))
 }
-function wallPoint(at: Point) {
+let wallMarker: Graphics | undefined
+let wallCursor: Point | undefined
+function updateWallMarker() {
+  if (!wallMarker) return
+  wallMarker.clear()
+  if (!wallCursor || drag) return
+  const at = toWorld(wallCursor, camera)
+  const target = controlHeld && !stroke ? controlTarget(at)?.grip?.point
+    : props.wallOptions.brush === 'line' && !stroke?.original ? connectionPoint(props.scene.barriers, at, camera.scale) : undefined
+  if (target) wallMarker.circle(target.x, target.y, 7 / camera.scale)
+    .fill({ color: 0x36efce, alpha: .55 }).stroke({ color: 0x79ffe5, width: 2 / camera.scale })
+}
+let controlHeld = false
+function wallModifier(event: KeyboardEvent | FocusEvent) {
+  const held = 'ctrlKey' in event && (event.ctrlKey || event.metaKey)
+  if (controlHeld === held) return
+  controlHeld = held
+  if (props.tool === 'walls') paint()
+}
+function controlTarget(at: Point) {
+  const original = hitBarrier(props.scene.barriers.filter(b => b.kind === 'wall'), at, 8 / camera.scale)
+  if (original) return { original, grip: wallGrip(original.points, at, camera.scale, true) }
+}
+function wallPoint(at: Point, connect = false) {
+  if (connect) {
+    const target = connectionPoint(props.scene.barriers, at, camera.scale)
+    if (target) return target
+  }
   const scene = props.scene
   const step = props.wallOptions.snap && scene.grid_type === 'square' ? scene.cell_size : 1
   const limit = (n: number, max: number) => Math.max(0, Math.min(max, Math.round(n / step) * step))
@@ -419,19 +450,21 @@ function cancelDrawing() {
   return true
 }
 function leaveBoard() {
+  if (wallCursor) { wallCursor = undefined; paint() }
   if (!erasing && eraserCursor) { eraserCursor = undefined; paint() }
 }
 function beginWall(pointer: number, at: Point, control: boolean) {
-  const start = wallPoint(at)
   const { brush, kind, interactive, transparent } = props.wallOptions
+  const target = control && brush !== 'eraser' ? controlTarget(at) : undefined
+  const start = wallPoint(at, brush === 'line' && !target)
   if (brush === 'eraser') {
     erasing = { pointer, partial: props.wallOptions.partial, radius: eraserRadius(), path: [], preview: props.scene.barriers }
     eraseTo(at)
     return
   }
-  if (brush === 'edit') {
-    const original = hitBarrier(props.scene.barriers, at, 8 / camera.scale)
-    emit('pickWall', original?.id ?? '')
+  if (target || brush === 'edit') {
+    const original = target?.original ?? hitBarrier(props.scene.barriers, at, 8 / camera.scale)
+    if (brush === 'edit') emit('pickWall', original?.id ?? '')
     if (original) {
       const grip = original.kind === 'wall' ? wallGrip(original.points, at, camera.scale, control) : undefined
       stroke = { pointer, start, sampled: [], original, grip, control, preview: original }
@@ -443,7 +476,7 @@ function beginWall(pointer: number, at: Point, control: boolean) {
 }
 function updateWall(at: Point) {
   if (!stroke) return
-  const end = wallPoint(at)
+  const end = wallPoint(at, !stroke.original && props.wallOptions.brush === 'line')
   const { original, start, sampled, grip, control } = stroke
   if (original && grip) {
     const moved = start.x !== end.x || start.y !== end.y
@@ -511,6 +544,13 @@ function down(event: PointerEvent) {
   paint()
 }
 function move(event: PointerEvent) {
+  if (props.tool === 'walls' && props.wallOptions.brush !== 'eraser') {
+    wallCursor = point(event)
+    if (!stroke && !drag && wallMarker && (controlHeld || props.wallOptions.brush === 'line')) {
+      updateWallMarker()
+      app?.render()
+    }
+  }
   if (!drag && props.tool === 'walls' && props.wallOptions.brush === 'eraser') {
     if (!erasing || erasing.pointer === event.pointerId) eraseTo(toWorld(point(event), camera))
     return
@@ -654,10 +694,13 @@ watch(() => props.scene.grid_type, () => {
   app.stage.addChild(world)
   paint()
 }, {flush:'post'})
-watch(() => [props.tokens, props.objects, props.scene, props.selected,props.layer,props.highlightSight,props.wallId], paint, { deep: true })
+watch(() => [props.tokens, props.objects, props.scene, props.selected,props.layer,props.wallId], paint, { deep: true })
 watch([()=>props.scene.width,()=>props.scene.height],()=>{manipulation=undefined;drag=undefined;center()})
 watch(() => [props.tool,props.layer,props.wallOptions.brush,props.wallOptions.partial], () => { stroke=undefined; erasing=undefined; eraserCursor=undefined; manipulation=undefined;drag = undefined; paint() })
 onMounted(async () => {
+  window.addEventListener('keydown', wallModifier)
+  window.addEventListener('keyup', wallModifier)
+  window.addEventListener('blur', wallModifier)
   document.addEventListener('contextmenu', preventBrowserMenu, true)
   document.addEventListener('pointerdown', resetRightClick, true)
   for (let index = 0; index < 4; index++) fogBuffers.push(document.createElement('canvas'))
@@ -677,7 +720,11 @@ onMounted(async () => {
     host.value!.addEventListener('wheel', wheel, { passive: false }); center(); void loadBackground();void loadObjects();void loadTokenImages()
   } catch { failure.value = 'Não foi possível iniciar o cenário. Verifique se a aceleração gráfica do navegador está habilitada e recarregue a página.' }
 })
-onBeforeUnmount(() => { document.removeEventListener('contextmenu', preventBrowserMenu, true); document.removeEventListener('pointerdown', resetRightClick, true); disposed = true;tokenVersion++;tokenAbort?.abort(); backgroundVersion++; backgroundAbort?.abort();objectVersion++;objectAbort?.abort(); observer?.disconnect(); host.value?.removeEventListener('wheel', wheel); if (app) app.destroy(true, { children: true }); backgroundTexture?.destroy(true);for(const texture of objectTextures.values())texture.destroy(true);for(const texture of tokenTextures.values())texture.destroy(true) })
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', wallModifier)
+  window.removeEventListener('keyup', wallModifier)
+  window.removeEventListener('blur', wallModifier)
+  document.removeEventListener('contextmenu', preventBrowserMenu, true); document.removeEventListener('pointerdown', resetRightClick, true); disposed = true;tokenVersion++;tokenAbort?.abort(); backgroundVersion++; backgroundAbort?.abort();objectVersion++;objectAbort?.abort(); observer?.disconnect(); host.value?.removeEventListener('wheel', wheel); if (app) app.destroy(true, { children: true }); backgroundTexture?.destroy(true);for(const texture of objectTextures.values())texture.destroy(true);for(const texture of tokenTextures.values())texture.destroy(true) })
 defineExpose({ cancelDrawing, zoomBy, center, placementPoint, focus:()=>host.value?.focus() })
 </script>
 <template><div ref="host" class="pixi-board" :class="`tool-${tool}`" tabindex="0" role="application" aria-label="Cenário da mesa. Arraste para navegar, use a roda para zoom. Selecione um token e use as setas para movê-lo ou Delete para excluir. Imagens: cantos mantêm proporção no grid; Alt permite tamanho livre." @dragover="dragOver" @drop="dropCharacter" @pointerdown="down" @pointermove="move" @pointerleave="leaveBoard" @pointerup="up" @pointercancel="up" @contextmenu.prevent @dblclick="doubleClick" @keydown="keyboard" @keyup="keyboard"><p v-if="failure" role="alert" class="board-failure">{{ failure }}</p><p v-if="backgroundLoading" class="background-status" role="status">Carregando imagem…</p><p v-if="tokenImageError" class="background-status" role="alert">{{ tokenImageError }}</p><p v-if="backgroundError" class="background-status" role="alert">{{ backgroundError }}</p></div><canvas ref="fog" class="board-fog" hidden aria-hidden="true"></canvas></template>

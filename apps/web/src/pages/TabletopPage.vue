@@ -103,7 +103,6 @@ const tokenBarFields = computed(() => {
   return sheet?.version === 2 ? sheet.pages.flatMap(page => page.fields) : sheet?.fields ?? []
 })
 watch(tokenProperties, token => { if (!token) tokenPropertiesId.value = '' })
-const highlightSight = ref(true)
 const selectedToken = computed(() => state.value?.tokens.find(t => t.id === selected.value))
 const tokenRolls = computed(() => {
   const token = selectedToken.value
@@ -334,13 +333,10 @@ onBeforeUnmount(() => {
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20M2 15h20M8 4v5m8-5v5m-4 0v6m-4 0v5m8-5v5"/></svg>
         </button><button v-if="master" title="Novo personagem" aria-label="Novo personagem" @click="openPanel('characters'); openCharacter()">+</button><button title="Configurar cenário" aria-label="Configurar cenário" @click="openPanel('settings')">▦</button><button title="Centralizar cenário" aria-label="Centralizar cenário" @click="board?.center()"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M7 12h10m-5-5v10" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button></div><span class="tools-bottom">SJ</span></nav>
         <section class="table-scene" aria-label="Área de jogo"><div v-if="master" class="layer-picker"><label for="active-layer">Camada de edição</label><FilterSelect id="active-layer" aria-label="Camada de edição" v-model="editingLayer" :options="editingLayers" compact /></div><div class="scene-caption"><span class="scene-dot"></span> {{ state.scene.name }} <span class="scene-dimensions">{{ Math.ceil(state.scene.width / state.scene.cell_size) }} × {{ Math.ceil(state.scene.height / state.scene.cell_size) }} células · {{ state.scene.snap && state.scene.grid_type !== 'none' ? 'Encaixe ativo' : 'Movimento livre' }}</span></div>
-          <TabletopBoard :wall-options="wallOptions" :wall-id="wallId" @pick-wall="pickWall" @wall="changeWall" :highlight-sight="highlightSight" :key="state.scene.id" ref="board" :scene="state.scene" :tokens="state.tokens" :objects="state.objects" :layer="master ? editingLayer : 'geral'" :user-id="state.user.id" :master="master" :tool="tool" :selected="selected" :locked="busy" @move="moveToken" @resize="resizeToken" @rotate="rotateToken" @select="selected = $event" @properties="openTokenProperties" @zoom="zoom = $event" @transform="transformImage" @edit="editImage" @remove="removeSelected" @place="placeCharacter" />
+          <TabletopBoard :wall-options="wallOptions" :wall-id="wallId" @pick-wall="pickWall" @wall="changeWall" :key="state.scene.id" ref="board" :scene="state.scene" :tokens="state.tokens" :objects="state.objects" :layer="master ? editingLayer : 'geral'" :user-id="state.user.id" :master="master" :tool="tool" :selected="selected" :locked="busy" @move="moveToken" @resize="resizeToken" @rotate="rotateToken" @select="selected = $event" @properties="openTokenProperties" @zoom="zoom = $event" @transform="transformImage" @edit="editImage" @remove="removeSelected" @place="placeCharacter" />
           <div v-if="selectedToken" class="selection-info">
             <span aria-hidden="true" :style="{ background: selectedToken.color }"></span>
             <strong>{{ selectedToken.name }}</strong>
-            <label v-if="master" class="sight-toggle">
-              <input v-model="highlightSight" type="checkbox"> Destacar visão
-            </label>
             <button v-for="roll in tokenRolls" :key="roll.id" type="button"
               :aria-label="`Rolar ${roll.label}`" :disabled="busy" @click="rollFromToken(roll)">{{ roll.label }}</button>
           </div>
