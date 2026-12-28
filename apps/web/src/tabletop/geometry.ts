@@ -112,3 +112,23 @@ export function measureRuler(start: Point, end: Point, cell: number, perCell: nu
   }
   return { start: a, end: b, value: steps * perCell }
 }
+
+// Uma amostra por passo da régua. No hexágono, o centro mais próximo
+// corrige o deslocamento de meia célula das fileiras alternadas.
+export function movementRuler(start: Point, end: Point, scene: {
+  cell_size: number; distance_per_cell: number; grid_type: string; width: number; height: number; snap: boolean
+}) {
+  const { cell_size: cell, distance_per_cell: unit, grid_type: grid, width, height } = scene
+  const cells: Point[] = []
+  if (grid === 'none') return { cells, value: distance(start, end, cell, unit) }
+  const { start: a, end: b, value: steps } = measureRuler(start, end, cell, 1, grid, width, height)
+  for (let i = 0; i <= steps; i++) {
+    const t = i / (steps || 1)
+    const at = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+    cells.push(grid === 'hex' ? hexPosition(at, cell, width, height) : {
+      x: (Math.floor(at.x / cell) + .5) * cell,
+      y: (Math.floor(at.y / cell) + .5) * cell,
+    })
+  }
+  return { cells, value: scene.snap ? steps * unit : distance(start, end, cell, unit) }
+}
