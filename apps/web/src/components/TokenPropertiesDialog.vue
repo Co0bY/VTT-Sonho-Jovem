@@ -3,10 +3,14 @@ import { QDialog } from 'quasar'
 import { computed, ref, watch } from 'vue'
 import FilterSelect from './FilterSelect.vue'
 import { editableTokenSettings, maxTokenBars, newTokenBar, tokenBarColor, tokenConditions } from '../tabletop/token-settings'
-import type { Token, TokenPropertiesUpdate } from '../tabletop/types'
+import TokenWardrobe from './TokenWardrobe.vue'
+import type { ChangeWardrobe, Character, Token, TokenPropertiesUpdate } from '../tabletop/types'
 
 const props = defineProps<{
   embedded?: boolean
+  character: Character | null | undefined
+  pendingImage?: boolean
+  changeWardrobe: ChangeWardrobe
   token?: Pick<Token, 'id' | 'name' | 'color' | 'token_url' | 'defense' | 'observation' | 'settings'>
   fields: { id: string; label: string; reference: string; value: string; readOnly?: boolean }[]
   unit: string
@@ -208,6 +212,8 @@ async function save() {
             <label class="table-checkbox">
               <input v-model="settings.image.mirrored" type="checkbox" :disabled="busy"> Espelhar horizontalmente
             </label>
+            <TokenWardrobe v-if="character && !pendingImage" :key="character.id" :character="character" :busy="busy" :change="changeWardrobe" />
+            <p v-else class="privacy-hint">Salve o personagem antes de usar o guarda-roupa.</p>
           </section>
           <section v-else aria-label="Visão e luz">
             <fieldset class="token-fieldset" :disabled="busy">

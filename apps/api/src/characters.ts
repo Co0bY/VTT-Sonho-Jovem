@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common'
+import { ConflictException, BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common'
 import { characterSheet, emptySheet, FIRST_SHEET_PAGE, sheetPageParts, validateSheetFieldLimit, type StoredSheet } from './character-sheet'
 import sanitizeHtml from 'sanitize-html'
 import { randomUUID } from 'node:crypto'
@@ -11,9 +11,16 @@ import { applyLinkedTokenUpdates, tokenSettings } from './token-settings'
 import { integer, position } from './tabletop-rules'
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-export type CharacterRow={token_state?:ReturnType<typeof parseTokenState>|null;id:string;campaign_id:string;owner_id:string;folder_id:string|null;visible_to:string[];name:string;color:string;description:string;notes:string;sheet:StoredSheet;sheet_background_file:string|null;description_format:'plain'|'html';notes_format:'plain'|'html';appearance_file:string|null;token_file:string|null}
+export type CharacterRow={wardrobe_index:number;wardrobe:string[];token_state?:ReturnType<typeof parseTokenState>|null;id:string;campaign_id:string;owner_id:string;folder_id:string|null;visible_to:string[];name:string;color:string;description:string;notes:string;sheet:StoredSheet;sheet_background_file:string|null;description_format:'plain'|'html';notes_format:'plain'|'html';appearance_file:string|null;token_file:string|null}
 export type CharacterContext={campaign:{id:string;owner_id:string};user:{id:string};master:boolean;scene:{id:string;cell_size:number;snap:boolean;width:number;height:number;grid_type:string}}
 export type CharacterFiles=Partial<Record<string,Express.Multer.File[]>>
+
+// A imagem em uso fica em token_file. Reinsira na posição original para editar a lista.
+function orderedImages(character: CharacterRow) {
+  const images = [...character.wardrobe]
+  if (character.token_file) images.splice(character.wardrobe_index, 0, character.token_file)
+  return images
+}
 
 function parseTokenState(raw: unknown) {
   let state
@@ -38,7 +45,10 @@ export class Characters {
     const image=(kind:string,file:string|null)=>file?`/api/campaigns/${character.campaign_id}/tabletop/characters/${character.id}/images/${kind}/${file}`:null
     const sheet=character.sheet.version===2?{...character.sheet,pages:character.sheet.pages.map(({backgroundFile,...page})=>({...page,backgroundUrl:image('sheet',backgroundFile??null)}))}:character.sheet
     if (!editable && sheet.version === 2) delete sheet.macros
-    return {...(editable && character.token_state ? { token_state: character.token_state } : {}),id:character.id,owner_id:character.owner_id,folder_id:character.folder_id,...(master ? {visible_to:character.visible_to} : {}),name:character.name,color:character.color,description:character.description,notes:editable?character.notes:'',description_format:character.description_format,notes_format:character.notes_format,sheet,sheet_background_url:sheet.version===2?sheet.pages[0]?.backgroundUrl??null:image('sheet',character.sheet_background_file),appearance_url:image('appearance',character.appearance_file),token_url:image('token',character.token_file)}
+    const wardrobe = editable ? orderedImages(character).map(name => ({
+      name, url: image(name === character.token_file ? 'token' : 'wardrobe', name)!,
+    })) : undefined
+    return {...(editable ? { wardrobe } : {}),...(editable && character.token_state ? { token_state: character.token_state } : {}),id:character.id,owner_id:character.owner_id,folder_id:character.folder_id,...(master ? {visible_to:character.visible_to} : {}),name:character.name,color:character.color,description:character.description,notes:editable?character.notes:'',description_format:character.description_format,notes_format:character.notes_format,sheet,sheet_background_url:sheet.version===2?sheet.pages[0]?.backgroundUrl??null:image('sheet',character.sheet_background_file),appearance_url:image('appearance',character.appearance_file),token_url:image('token',character.token_file)}
   }
 
   async find(campaign:string,id:string):Promise<CharacterRow>{
@@ -118,7 +128,9 @@ export class Characters {
       if(id){previous=(await client.query('SELECT * FROM tabletop_characters WHERE id=$1 AND campaign_id=$2 FOR UPDATE',[id,access.campaign.id])).rows[0];if(!previous)throw new NotFoundException('Personagem não encontrado.');if(!access.master&&previous.owner_id!==access.user.id)throw new ForbiddenException('O controle do personagem mudou.')}
       validateSheetFieldLimit(sheet, previous?.sheet)
       const appearance=saved.find(file=>file.kind==='appearance')?.name??(String(body.remove_appearance)==='true'?null:previous?.appearance_file??null)
-      const token=saved.find(file=>file.kind==='token')?.name??(String(body.remove_token)==='true'?null:previous?.token_file??null)
+      if (previous?.token_file && String(body.remove_token) === 'true')
+        throw new BadRequestException('A imagem principal só pode ser substituída.')
+      const token=saved.find(file=>file.kind==='token')?.name??previous?.token_file??null
       let background=saved.find(file=>file.kind==='sheet')?.name??(String(body.remove_sheet)==='true'?null:previous?.sheet_background_file??null)
       let savedSheet=sheet??previous?.sheet??emptySheet()
       if(previous?.sheet.version===2&&(sheet?.version===1||files.sheet?.length||body.remove_sheet!==undefined)){
@@ -302,9 +314,55 @@ export class Characters {
     return result.rows[0]
   }
 
+  async changeWardrobe(access: CharacterContext, id: string, body: Record<string, unknown>, file?: Express.Multer.File) {
+    const current = await this.find(access.campaign.id, id)
+    if (!access.master && current.owner_id !== access.user.id) throw new ForbiddenException('Você não controla este personagem.')
+    const { action, name } = body
+    const items = orderedImages(current)
+    const index = typeof name === 'string' ? items.indexOf(name) : -1
+    if (action !== 'add' && action !== 'replace' && action !== 'remove' && action !== 'equip')
+      throw new BadRequestException('Ação do guarda-roupa inválida.')
+    if (action !== 'add' && index < 0) throw new NotFoundException('Imagem ausente no guarda-roupa.')
+    if (action === 'remove' && index === 0) throw new BadRequestException('A imagem principal só pode ser substituída.')
+    if (action === 'add' && items.length >= 10) throw new BadRequestException('O guarda-roupa já contém 9 imagens.')
+    const upload = action === 'add' || action === 'replace'
+    if (upload !== !!file) throw new BadRequestException('Confira a imagem enviada.')
+    let activeIndex = current.wardrobe_index
+    const previous = items[index]
+    const saved = file ? await this.storage.saveImage(access.campaign.owner_id, access.campaign.id, 'tokens', file) : undefined
+    if (action === 'equip') activeIndex = index
+    else if (action === 'remove') {
+      items.splice(index, 1)
+      if (activeIndex === index) activeIndex = 0
+      else if (activeIndex > index) activeIndex--
+    } else if (action === 'replace') {
+      items[index] = saved!
+      if (index === 0) activeIndex = 0
+    } else items.push(saved!)
+    const [active] = items.splice(activeIndex, 1)
+
+    try {
+      // Não sobrescreva uma troca simultânea de imagem, guarda-roupa ou controlador.
+      const result = await this.db.pool.query(`UPDATE tabletop_characters SET wardrobe=$1, token_file=$2, wardrobe_index=$8
+        WHERE id=$3 AND campaign_id=$4 AND owner_id=$5 AND wardrobe=$6 AND token_file IS NOT DISTINCT FROM $7 AND wardrobe_index=$9`,
+        [items, active, id, access.campaign.id, current.owner_id, current.wardrobe, current.token_file, activeIndex, current.wardrobe_index])
+      if (!result.rowCount) throw new ConflictException('O personagem mudou. Confira as imagens e tente novamente.')
+    } catch (error) {
+      if (saved) await this.cleanup(access, {category:'tokens', name:saved})
+      throw error
+    }
+    if (previous && (action === 'remove' || action === 'replace')) await this.cleanup(access, {category:'tokens', name:previous})
+    return { ok: true }
+  }
+
   async image(access:CharacterContext,id:string,kind:string,filename:string){
-    if(!['appearance','token','sheet'].includes(kind))throw new NotFoundException('Imagem não encontrada.')
+    if(!['appearance','token','sheet','wardrobe'].includes(kind))throw new NotFoundException('Imagem não encontrada.')
     const character=await this.find(access.campaign.id,id)
+    if (kind === 'wardrobe') {
+      if ((!access.master && character.owner_id !== access.user.id) || !character.wardrobe.includes(filename))
+        throw new NotFoundException('Imagem não encontrada.')
+      return this.storage.read(access.campaign.owner_id, access.campaign.id, 'tokens', filename)
+    }
     const sheetImage=character.sheet.version===2
       ?character.sheet.pages.find(page=>page.backgroundFile===filename)?.backgroundFile
       :character.sheet_background_file

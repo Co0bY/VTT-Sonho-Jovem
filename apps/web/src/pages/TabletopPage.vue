@@ -98,8 +98,9 @@ const tokenProperties = computed(() => {
   const token = state.value?.tokens.find(item => item.id === tokenPropertiesId.value)
   return token && (master.value || (token.layer === 'geral' && token.owner_id === state.value?.user.id)) ? token : undefined
 })
+const tokenCharacter = computed(() => state.value?.characters.find(character => character.id === tokenProperties.value?.character_id))
 const tokenBarFields = computed(() => {
-  const sheet = state.value?.characters.find(character => character.id === tokenProperties.value?.character_id)?.sheet
+  const sheet = tokenCharacter.value?.sheet
   return sheet?.version === 2 ? sheet.pages.flatMap(page => page.fields) : sheet?.fields ?? []
 })
 watch(tokenProperties, token => { if (!token) tokenPropertiesId.value = '' })
@@ -204,9 +205,10 @@ async function refresh() {
   }
   if(!activeDice.value)nextDiceBatch()
   state.value = data
-  if (characterDialog.value && characterTarget.value && !master.value) {
+  if (characterDialog.value && characterTarget.value) {
     const current = data.characters.find(character => character.id === characterTarget.value?.id)
-    if (!current || current.owner_id !== characterTarget.value.owner_id) characterDialog.value = false
+    if (!current || (!master.value && current.owner_id !== characterTarget.value.owner_id)) characterDialog.value = false
+    else Object.assign(characterTarget.value, { wardrobe: current.wardrobe, token_url: current.token_url })
   }
   if (shouldScroll && element) {
     await nextTick()
@@ -266,6 +268,9 @@ function selectCharacterToken(tokenId:string){const token=state.value?.tokens.fi
 function openTokenProperties(tokenId: string) {
   error.value = ''
   tokenPropertiesId.value = tokenId
+}
+function changeWardrobe(characterId: string, data: FormData) {
+  return action(async () => { await api(`${endpoint}/characters/${characterId}/wardrobe`, data) })
 }
 function saveTokenProperties(tokenId: string, properties: TokenPropertiesUpdate) {
   return action(async () => { await api(`${endpoint}/tokens/${tokenId}/properties`, properties) })
@@ -364,8 +369,8 @@ onBeforeUnmount(() => {
         </aside>
       </div><footer class="table-status"><span><i></i>{{ busy ? 'Salvando…' : error || networkError ? 'Falha de atualização' : 'Alterações salvas no servidor' }}</span><span>Protótipo · atualização a cada 2 s <b>✦ SONHO JOVEM</b></span></footer>
     <CharacterCardDialog :card="presentationCard" :master="master" :busy="busy" :error="presentationError" @close="closeCard" @present="presentCard" />
-    <CharacterDialog :unit="state.scene.distance_unit" ref="characterEditor" :master="master" :read-only="sharedCharacter" :open="characterDialog" :character="characterTarget" :members="state.members" :user-id="state.user.id" :busy="busy" :error="error" :save="saveCharacter" :send-macro="sendMacro" @close="characterDialog=false" />
-    <TokenPropertiesDialog :token="tokenProperties" :fields="tokenBarFields" :unit="state.scene.distance_unit" :busy="busy" :error="error"
+    <CharacterDialog :change-wardrobe="changeWardrobe" :unit="state.scene.distance_unit" ref="characterEditor" :master="master" :read-only="sharedCharacter" :open="characterDialog" :character="characterTarget" :members="state.members" :user-id="state.user.id" :busy="busy" :error="error" :save="saveCharacter" :send-macro="sendMacro" @close="characterDialog=false" />
+    <TokenPropertiesDialog :character="tokenCharacter" :change-wardrobe="changeWardrobe" :token="tokenProperties" :fields="tokenBarFields" :unit="state.scene.distance_unit" :busy="busy" :error="error"
       :save="saveTokenProperties" @close="tokenPropertiesId = ''" />
     <ImageTransformDialog :scene="state.scene" :target="transformTarget" :busy="busy" :error="error" :save="transformImage" :remove="removeObject" @close="transformTarget = null" /></template>
   </div>

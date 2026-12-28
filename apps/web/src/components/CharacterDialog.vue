@@ -11,8 +11,8 @@ import CharacterTextEditor from './CharacterTextEditor.vue'
 import { editorHtml } from '../tabletop/rich-text'
 import { techniqueAttack, techniqueCost, techniqueDamage } from '../tabletop/sheet-techniques'
 import TokenPropertiesDialog from './TokenPropertiesDialog.vue'
-import type { Character, Member, Message } from '../tabletop/types'
-const props=defineProps<{unit:string;open:boolean;master:boolean;readOnly?:boolean;character:Character|null;members:Member[];userId:string;busy:boolean;error:string;save:(id:string|null,data:FormData)=>Promise<boolean>;sendMacro:(message:MacroMessage)=>Promise<Pick<Message,'roll'>>}>()
+import type { ChangeWardrobe, Character, Member, Message } from '../tabletop/types'
+const props=defineProps<{changeWardrobe:ChangeWardrobe;unit:string;open:boolean;master:boolean;readOnly?:boolean;character:Character|null;members:Member[];userId:string;busy:boolean;error:string;save:(id:string|null,data:FormData)=>Promise<boolean>;sendMacro:(message:MacroMessage)=>Promise<Pick<Message,'roll'>>}>()
 const emit=defineEmits<{close:[]}>()
 const name=ref(''),owner=ref(''),color=ref('#a47ae2'),localError=ref('')
 const visibleTo = ref<string[]>([])
@@ -333,7 +333,7 @@ onBeforeUnmount(()=>{closeSheetWindow();releasePages();for(const kind of kinds)r
         <div class="character-image-preview" :class="{ 'token-preview': kind === 'token' }"><img v-if="preview(kind)" :src="preview(kind)!" :alt="kind === 'appearance' ? 'Prévia da aparência' : 'Prévia do token'"><span v-else aria-hidden="true">{{ name.trim().slice(0,1).toUpperCase() || '✧' }}</span></div>
         <label>{{ kind === 'appearance' ? 'Imagem de aparência' : 'Imagem do token' }}<input :ref="el=>inputs[kind]=el as HTMLInputElement|null" type="file" accept="image/png,image/jpeg,image/webp" @change="selectImage(kind,$event)"></label>
         <p>{{ kind === 'appearance' ? 'Retrato exibido no painel lateral.' : 'Imagem usada ao adicionar ao mapa.' }}</p>
-        <button v-if="preview(kind)" type="button" class="text-button" :aria-label="kind === 'appearance' ? 'Remover imagem de aparência' : 'Remover imagem do token'" @click="removeImage(kind)">Remover imagem</button>
+        <button v-if="preview(kind) && (kind !== 'token' || !character?.token_url)" type="button" class="text-button" :aria-label="kind === 'appearance' ? 'Remover imagem de aparência' : 'Remover imagem do token'" @click="removeImage(kind)">Remover imagem</button>
       </fieldset></div>
       <p class="character-hint">Imagens opcionais, até 10 MB cada. Criar um personagem não o adiciona ao mapa.</p>
       <label>Nome do personagem<input v-model="name" maxlength="40" :disabled="busy" placeholder="Ex.: Guardião da floresta"></label>
@@ -363,7 +363,8 @@ onBeforeUnmount(()=>{closeSheetWindow();releasePages();for(const kind of kinds)r
         </section>
       <section v-if="open && !readOnly" v-show="tab === 'token'" role="tabpanel" aria-label="Propriedades do token">
         <p class="character-hint">As propriedades valem para novos mapas. Alterações na CA, na Observação e nos vínculos desses valores também se aplicam aos tokens existentes. Edite valores vinculados na aba Ficha.</p>
-        <TokenPropertiesDialog ref="tokenEditor" embedded :unit="unit" :busy="busy" :fields="macroFields"
+        <TokenPropertiesDialog ref="tokenEditor" embedded :character="character" :change-wardrobe="changeWardrobe"
+          :pending-image="!!uploads.token || removed.token" :unit="unit" :busy="busy" :fields="macroFields"
           :token="{ id: character?.id ?? 'new', name, color, token_url: preview('token') ?? null,
             defense: null, observation: null, ...character?.token_state }" />
       </section>
