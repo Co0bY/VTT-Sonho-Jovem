@@ -1,5 +1,5 @@
 import type { Graphics } from 'pixi.js'
-import { closedOutline, barrierPoints, distanceToSegment, segments, type Barrier, type Point } from '../../../api/src/barrier-geometry'
+import { closedOutline, barrierPoints, distanceToSegment, segments, type Barrier, type Point } from '../../../api/src/barrier-geometry.ts'
 export type { Barrier }
 export type Brush = 'line' | 'pencil' | keyof typeof shapes | 'edit' | 'eraser'
 export type WallOptions = Pick<Barrier, 'kind' | 'interactive' | 'transparent' | 'showInterior'> & { brush: Brush; snap: boolean; partial: boolean }

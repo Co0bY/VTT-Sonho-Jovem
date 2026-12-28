@@ -48,3 +48,11 @@ Passaram os builds, a tipagem, os 37 testes unitários, a integração de cenár
 ## Contornos e pontos de edição
 
 O objetivo é representar obstáculos como troncos. Em uma parede fechada, a orientação dos vértices identifica a entrada e a saída de cada raio. A opção de mostrar o interior ignora a entrada apenas na visão. A colisão continua testando todas as bordas. O histórico guarda a estrutura completa por gesto.
+
+Em **Paredes → Formas geométricas**, escolha uma das sete figuras e arraste na diagonal. O círculo e o quadrado usam o lado menor da área arrastada para manter a proporção. Para árvores, marque **Exibir o que tem dentro, mas não o que tem atrás**. Também funciona com o lápis ao terminar a até oito pixels do início. Linhas independentes não são agrupadas automaticamente. Use contornos simples, sem cruzar a própria linha.
+
+Em **Editar**, arraste o ponto claro de um vértice para esticar. Arraste a alça vazada do meio para dobrar um segmento ou use Ctrl + clique para inserir um vértice em outro lugar. Em trechos muito curtos, aproxime o zoom para ver a alça central. Para mover tudo, arraste fora das alças. Ctrl + Z desfaz um gesto. Ao alterar a opção de visão de uma parede existente, use **Salvar estrutura**.
+
+A função `stretch` em `apps/web/src/tabletop/barriers.ts` mantém as duas cópias do primeiro ponto juntas para preservar o fechamento. Em `apps/api/src/barrier-geometry.ts`, `sightBlockers` usa a área com sinal para descobrir o sentido do contorno. Um corte da borracha parcial desativa a opção nas partes abertas. Os dados ficam no JSON das paredes, sem migração.
+
+Passaram `pnpm --filter @vtt/web test` (39 testes, incluindo círculo com tokens dentro e atrás), `pnpm --filter @vtt/web typecheck`, `pnpm build` e `pnpm --filter @vtt/api test:browser` no Chromium. O primeiro teste de arraste consultava o banco antes de terminar a atualização visual. Agora aguarda os controles ficarem disponíveis entre gestos, preservando as verificações de coordenadas, fechamento e desfazer.

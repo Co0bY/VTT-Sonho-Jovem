@@ -69,3 +69,20 @@ test('interior visível até a saída em ambos os sentidos, sem liberar passagem
     assert.ok(eraseAt([tree],{x:150,y:50},10,true).every(piece=>!piece.showInterior))
   }
 })
+
+test('círculo de árvore mantém proporção e esconde um token atrás do tronco', async () => {
+  const { shape, shapes } = await import('../src/tabletop/barriers.ts')
+  const start = {x:100,y:50}, end = {x:250,y:150}
+  for (const brush of Object.keys(shapes)) {
+    const outline = shape(brush, start, end, [])
+    assert.deepEqual(outline.at(-1), outline[0])
+  }
+  const points = shape('circle', start, end, [])
+  assert.equal(Math.max(...points.map(p=>p.x)), 200)
+  const barriers = [{...wall, points, showInterior:true}]
+  const inside = {...viewer,id:'inside',owner_id:'other',x:150}
+  const behind = {...inside,id:'behind',x:240}
+  const view = tokenVisibility([viewer,inside,behind], {...scene,barriers}, 'p', false)
+  assert.ok(tokenPointVisible(inside, view))
+  assert.ok(!tokenPointVisible(behind, view))
+})
