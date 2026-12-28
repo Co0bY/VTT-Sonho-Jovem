@@ -3,3 +3,21 @@
 Em Propriedades do token → Imagem, o mestre ou controlador pode guardar até nove alternativas além da imagem ativa. A imagem do token já pertence ao personagem. Por isso, a troca é imediata e vale em todos os mapas. Cada presença conserva posição, tamanho e propriedades próprias. O retrato de aparência continua independente.
 
 A coluna adicional `tabletop_characters.wardrobe` começa vazia. Ela guarda nomes de arquivos, não cópias das imagens. Definir imagem troca o arquivo ativo pelo escolhido. Se não havia imagem ativa, a vaga é liberada.
+
+## Como usar e verificar
+
+1. Clique com o botão direito no token ou abra a ficha de um personagem salvo e escolha **Propriedades do token → Imagem**. Salve antes se houver uma alteração pendente da imagem principal no cartão.
+2. Use **Adicionar imagem** para enviar um PNG, JPEG ou WebP de até 10 MB por vez. Selecione uma miniatura e use **Definir imagem**. Confira a prévia e depois o mapa.
+3. Selecione a anterior para voltar. **Substituir** troca a alternativa por outro arquivo. **Excluir** pede confirmação. Cancelar as outras propriedades do token não desfaz o guarda-roupa.
+
+## Implementação
+
+O componente `TokenWardrobe.vue` é compartilhado pelos dois editores. A rota de alteração em `app.module.ts` chama `Characters.changeWardrobe`. O servidor valida a permissão e usa o armazenamento existente. Antes de gravar, compara o controlador, a imagem ativa e a lista com os dados lidos. Essa comparação evita perder mudanças simultâneas. Uma falha de gravação limpa o upload novo. A substituição ou exclusão limpa o arquivo anterior depois de atualizar o banco. A leitura de uma ficha compartilhada não dá acesso à galeria.
+
+## Validações
+
+Passaram `pnpm --filter @vtt/web test` (40 testes), `pnpm --filter @vtt/web typecheck`, `pnpm build` e `pnpm --filter @vtt/api test:characters`. A integração cobre permissões, o limite, a troca com e sem imagem inicial, múltiplas presenças e a remoção de arquivos. No primeiro teste de privacidade o personagem já tinha imagem. Ajustamos a verificação para conferir sua preservação e criamos outro caso sem imagem inicial.
+
+O processo local em modo de desenvolvimento continuou servindo uma versão anterior da API após uma compilação intermediária. Reiniciamos o serviço e confirmamos o registro da rota e a saúde do banco em localhost.
+
+Passou também `pnpm --filter @vtt/api test:browser` no Chromium. O fluxo abriu o editor pelo mapa, enviou uma alternativa, ativou e restaurou a imagem, substituiu o arquivo e confirmou a exclusão sem perder outras propriedades em edição.
