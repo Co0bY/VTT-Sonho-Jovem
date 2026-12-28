@@ -26,3 +26,5 @@ O processo local em modo de desenvolvimento continuou servindo uma versão anter
 Passou também `pnpm --filter @vtt/api test:browser` no Chromium. O fluxo abriu o editor pelo mapa, enviou uma alternativa, ativou e restaurou a imagem, substituiu o arquivo e confirmou a exclusão sem perder outras propriedades em edição.
 
 O campo de arquivo saiu do painel. Adicionar imagem e Substituir abrem o seletor do sistema diretamente. O teste focado no Chromium confirmou a ausência do campo e exercitou ambos os botões, a troca e a exclusão. Tipagem e builds passaram.
+
+Após fixar a principal, a integração conferiu a proteção contra exclusão, a ordem e a substituição com uma alternativa ativa. O Chromium verificou o primeiro botão sem Excluir, a atualização da prévia e a persistência da nova principal em outro cenário. As duas suítes passaram, assim como os builds, a tipagem e os 40 testes unitários.
