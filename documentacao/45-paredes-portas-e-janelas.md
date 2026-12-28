@@ -44,3 +44,23 @@ No editor, **Ctrl+Z**, **Cmd+Z** ou o botão **Desfazer** revertem a última cri
 O PostgreSQL guarda até 30 alterações por cenário em `barrier_undo`, inclusive após recarregar a mesa. O histórico começa a partir desta atualização. A API guarda os itens removidos com suas posições e os identificadores das peças novas. Assim, desfazer reconstitui apenas o que mudou. Abrir e fechar não entra no histórico. Uma edição desfeita mantém o estado atual da abertura do mesmo tipo. O identificador da última operação impede que um clique atrasado desfaça outra alteração.
 
 Passaram os builds, a tipagem, os 37 testes unitários, a integração de cenários e a suíte completa da mesa no Chromium. A integração confirmou que uma única ação restaura várias peças, que um jogador não pode apagar ou desfazer e que uma porta aberta por ele preserva o estado ao desfazer a edição. O Chromium apagou uma porta, restaurou com Ctrl+Z, recortou uma parede e desfez o corte pelo botão.
+
+## Contornos e pontos de edição
+
+O objetivo é representar obstáculos como troncos. Em uma parede fechada, a orientação dos vértices identifica a entrada e a saída de cada raio. A opção de mostrar o interior ignora a entrada apenas na visão. A colisão continua testando todas as bordas. O histórico guarda a estrutura completa por gesto.
+
+Em **Paredes → Formas geométricas**, escolha uma das sete figuras e arraste na diagonal. O círculo e o quadrado usam o lado menor da área arrastada para manter a proporção. Para árvores, marque **Exibir o que tem dentro, mas não o que tem atrás**. Também funciona com o lápis ao terminar a até oito pixels do início. Linhas independentes não são agrupadas automaticamente. Use contornos simples, sem cruzar a própria linha.
+
+Em **Editar**, arraste o ponto claro de um vértice para esticar. Arraste a alça vazada do meio para dobrar um segmento ou use Ctrl + clique para inserir um vértice em outro lugar. Em trechos muito curtos, aproxime o zoom para ver a alça central. Para mover tudo, arraste fora das alças. Ctrl + Z desfaz um gesto. Ao alterar a opção de visão de uma parede existente, use **Salvar estrutura**.
+
+A função `stretch` em `apps/web/src/tabletop/barriers.ts` mantém as duas cópias do primeiro ponto juntas para preservar o fechamento. Em `apps/api/src/barrier-geometry.ts`, `sightBlockers` usa a área com sinal para descobrir o sentido do contorno. Um corte da borracha parcial desativa a opção nas partes abertas. Os dados ficam no JSON das paredes, sem migração.
+
+Passaram `pnpm --filter @vtt/web test` (39 testes, incluindo círculo com tokens dentro e atrás), `pnpm --filter @vtt/web typecheck`, `pnpm build` e `pnpm --filter @vtt/api test:browser` no Chromium. O primeiro teste de arraste consultava o banco antes de terminar a atualização visual. Agora aguarda os controles ficarem disponíveis entre gestos, preservando as verificações de coordenadas, fechamento e desfazer.
+
+### Encaixar linhas sem selecionar a parede
+
+Antes, os pontos apareciam apenas na seleção e o editor consultava Ctrl somente ao clicar. Agora, em Linha ou Editar, o mestre vê as extremidades e os pontos centrais das paredes. Pare o cursor sobre uma parede e segure Ctrl. O círculo verde indica onde Ctrl + clique vai inserir o ponto. A tecla é acompanhada na janela para funcionar mesmo após usar a barra lateral.
+
+Com Linha, solte Ctrl e comece ou termine o traço a até nove pixels de um ponto. O editor usa a coordenada exata mais próxima antes de aplicar o grid. Assim o encaixe permanece previsível ao mudar o zoom. Cada linha continua independente ao mover ou apagar. A borracha mantém seu comportamento próprio.
+
+Validação de encaixe e visão automática em `fa651ee` — passaram 40 testes unitários, tipagem, builds e a suíte Chromium. O navegador verificou os pixels das extremidades e da prévia com Ctrl, as coordenadas salvas nas duas pontas e o contorno ao selecionar. A checagem da sombra leve agora desfaz a seleção antes de medir a névoa, pois a prévia deixa nítida a área visível.

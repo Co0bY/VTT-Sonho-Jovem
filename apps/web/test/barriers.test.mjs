@@ -55,3 +55,45 @@ test('borracha acompanha a folha girada e mantém o restante de um traço com ca
   const cut=eraseAt([corner],{x:50,y:0},10,true)
   assert.deepEqual(cut.map(piece=>piece.points),[[{x:0,y:0},{x:40,y:0}],[{x:50,y:10},{x:50,y:50}]])
 })
+
+test('interior visível até a saída em ambos os sentidos, sem liberar passagem', () => {
+  const points = [...wall.points, {x:200,y:150}, {x:200,y:50}, wall.points[0]]
+  assert.ok(!sees({...wall, points}))
+  for (const outline of [points, points.toReversed()]) {
+    const tree = {...wall, points:outline, showInterior:true}
+    assert.ok(sees(tree))
+    const view = tokenVisibility([viewer], {...scene, barriers:[tree]}, 'p', false)
+    assert.ok(!tokenPointVisible({x:250,y:100}, view))
+    assert.ok(blocksMove([tree], from, to, 0))
+    assert.ok(!sees({...tree,points:wall.points}))
+    assert.ok(eraseAt([tree],{x:150,y:50},10,true).every(piece=>!piece.showInterior))
+  }
+})
+
+test('círculo de árvore mantém proporção e esconde um token atrás do tronco', async () => {
+  const { shape, shapes } = await import('../src/tabletop/barriers.ts')
+  const start = {x:100,y:50}, end = {x:250,y:150}
+  for (const brush of Object.keys(shapes)) {
+    const outline = shape(brush, start, end, [])
+    assert.deepEqual(outline.at(-1), outline[0])
+  }
+  const points = shape('circle', start, end, [])
+  assert.equal(Math.max(...points.map(p=>p.x)), 200)
+  const barriers = [{...wall, points, showInterior:true}]
+  const inside = {...viewer,id:'inside',owner_id:'other',x:150}
+  const behind = {...inside,id:'behind',x:240}
+  const view = tokenVisibility([viewer,inside,behind], {...scene,barriers}, 'p', false)
+  assert.ok(tokenPointVisible(inside, view))
+  assert.ok(!tokenPointVisible(behind, view))
+})
+
+test('encaixe de paredes respeita pixels da tela, ponto mais próximo e meio exato', async () => {
+  const { connectionPoint } = await import('../src/tabletop/barriers.ts')
+  const diagonal = {...wall,points:[{x:10,y:10},{x:111,y:111}]}
+  assert.deepEqual(connectionPoint([diagonal],{x:63,y:61},2),{x:60.5,y:60.5})
+  assert.equal(connectionPoint([wall],{x:110,y:50},1),undefined)
+  assert.deepEqual(connectionPoint([wall],{x:110,y:50},0.5),wall.points[0])
+  assert.equal(connectionPoint([door,glass],from,1),undefined)
+  const other={...wall,points:[{x:105,y:50},{x:105,y:100}]}
+  assert.deepEqual(connectionPoint([wall,other],{x:101,y:50},1),wall.points[0])
+})
