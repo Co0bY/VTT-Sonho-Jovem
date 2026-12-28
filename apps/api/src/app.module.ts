@@ -502,6 +502,13 @@ class ApiController {
     this.accounts.mutation(req)
     return this.characters.save(await this.tableAccess(id,req),characterId,body,files)
   }
+  @Post('campaigns/:id/tabletop/characters/:characterId/wardrobe')
+  @UseInterceptors(FileInterceptor('image', { limits: { fileSize: MAX_IMAGE_BYTES, files: 1, fields: 2 } }))
+  async wardrobe(@Param('id') id: string, @Param('characterId') characterId: string, @Req() req: Request,
+    @Body() body: Record<string, unknown>, @UploadedFile() file?: Express.Multer.File) {
+    this.accounts.mutation(req)
+    return this.characters.changeWardrobe(await this.tableAccess(id, req), characterId, body, file)
+  }
   @Post('campaigns/:id/tabletop/characters/:characterId/place') async placeCharacter(@Param('id') id:string,@Param('characterId') characterId:string,@Body() body:Record<string,unknown>,@Req() req:Request){
     this.accounts.mutation(req)
     return this.characters.place(await this.tableAccess(id,req),characterId,body)

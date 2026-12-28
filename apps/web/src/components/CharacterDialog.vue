@@ -11,8 +11,8 @@ import CharacterTextEditor from './CharacterTextEditor.vue'
 import { editorHtml } from '../tabletop/rich-text'
 import { techniqueAttack, techniqueCost, techniqueDamage } from '../tabletop/sheet-techniques'
 import TokenPropertiesDialog from './TokenPropertiesDialog.vue'
-import type { Character, Member, Message } from '../tabletop/types'
-const props=defineProps<{unit:string;open:boolean;master:boolean;readOnly?:boolean;character:Character|null;members:Member[];userId:string;busy:boolean;error:string;save:(id:string|null,data:FormData)=>Promise<boolean>;sendMacro:(message:MacroMessage)=>Promise<Pick<Message,'roll'>>}>()
+import type { ChangeWardrobe, Character, Member, Message } from '../tabletop/types'
+const props=defineProps<{changeWardrobe:ChangeWardrobe;unit:string;open:boolean;master:boolean;readOnly?:boolean;character:Character|null;members:Member[];userId:string;busy:boolean;error:string;save:(id:string|null,data:FormData)=>Promise<boolean>;sendMacro:(message:MacroMessage)=>Promise<Pick<Message,'roll'>>}>()
 const emit=defineEmits<{close:[]}>()
 const name=ref(''),owner=ref(''),color=ref('#a47ae2'),localError=ref('')
 const visibleTo = ref<string[]>([])
@@ -363,7 +363,8 @@ onBeforeUnmount(()=>{closeSheetWindow();releasePages();for(const kind of kinds)r
         </section>
       <section v-if="open && !readOnly" v-show="tab === 'token'" role="tabpanel" aria-label="Propriedades do token">
         <p class="character-hint">As propriedades valem para novos mapas. Alterações na CA, na Observação e nos vínculos desses valores também se aplicam aos tokens existentes. Edite valores vinculados na aba Ficha.</p>
-        <TokenPropertiesDialog ref="tokenEditor" embedded :unit="unit" :busy="busy" :fields="macroFields"
+        <TokenPropertiesDialog ref="tokenEditor" embedded :character="character" :change-wardrobe="changeWardrobe"
+          :pending-image="!!uploads.token || removed.token" :unit="unit" :busy="busy" :fields="macroFields"
           :token="{ id: character?.id ?? 'new', name, color, token_url: preview('token') ?? null,
             defense: null, observation: null, ...character?.token_state }" />
       </section>
