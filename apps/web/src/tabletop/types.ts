@@ -13,7 +13,9 @@ export type TokenPropertiesUpdate = TokenProperties & { field_updates?: Record<s
 export type Token = TokenProperties & { display_bars?: Pick<TokenBar, 'value' | 'max'>[];rotation:number;width:number|null;height:number|null;character_id:string;token_url:string|null; layer: Layer; id: string; owner_id: string; name: string; color: string; x: number; y: number }
 export type CharacterFolder = {id:string;name:string}
 export type SceneFolder = {id:string;name:string}
+export type MapPing = { id: string; x: number; y: number; color: string }
 export type Scene = {
+  pings: MapPing[]
   undoBarrier?: string
   barriers: Barrier[]
   ambient_light: AmbientLight

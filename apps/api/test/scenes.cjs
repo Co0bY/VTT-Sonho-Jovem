@@ -40,6 +40,17 @@ async function main(){
   assert.equal(initial.scene.ambient_light,'bright')
   assert.equal(initial.scene.grid_color,'#a29aad');assert.equal(initial.scene.grid_opacity,0.16)
   const first=initial.scene.id
+  const marker={sceneId:first,x:127,y:90,color:'#ffffff'}
+  await request(`${base}/pings`,403,marker,2)
+  await request(`${base}/pings`,409,{...marker,sceneId:randomUUID()},1)
+  await request(`${base}/pings`,400,{...marker,x:-1},1)
+  await request(`${base}/pings`,400,{...marker,y:initial.scene.height+1},1)
+  const ping=await request(`${base}/pings`,201,marker,1)
+  assert.deepEqual(ping,{id:ping.id,x:127,y:90,color:'#21cfac'})
+  assert.deepEqual((await request(base,200)).scene.pings,[ping])
+  assert.deepEqual((await request(`campaigns/${other}/tabletop`,200)).scene.pings,[])
+  const nextPing=await request(`${base}/pings`,201,{...marker,x:200},1)
+  assert.deepEqual((await request(base,200)).scene.pings,[nextPing])
   await request(`${base}/scenes/${first}/remove`,409,{})
   await assert.rejects(db.query('DELETE FROM tabletop_scenes WHERE id=$1',[first]),error=>error.code==='23514')
   await request(`${base}/scenes`,409,{name:'  CENÁRIO PRINCIPAL  '})

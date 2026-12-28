@@ -17,7 +17,7 @@ import { editorHtml } from '../tabletop/rich-text'
 import CharactersPanel from '../components/CharactersPanel.vue'
 import TokenPropertiesDialog from '../components/TokenPropertiesDialog.vue'
 import ImageTransformDialog from '../components/ImageTransformDialog.vue'
-import type { ChatPage, Tabletop, Tool, Token, TokenPropertiesUpdate, Scene, Layer, Rect, Character, CharacterCard, Message } from '../tabletop/types'
+import type { MapPing, ChatPage, Tabletop, Tool, Token, TokenPropertiesUpdate, Scene, Layer, Rect, Character, CharacterCard, Message } from '../tabletop/types'
 import type { Point } from '../tabletop/geometry'
 const route = useRoute()
 const id = String(route.params.id)
@@ -269,6 +269,15 @@ function openTokenProperties(tokenId: string) {
   error.value = ''
   tokenPropertiesId.value = tokenId
 }
+async function sendPing(point: { x: number; y: number }) {
+  const sceneId = state.value?.scene.id
+  if (!sceneId) return
+  try {
+    const ping = await api<MapPing>(`${endpoint}/pings`, { sceneId, ...point })
+    const scene = state.value?.scene
+    if (scene?.id === sceneId && !scene.pings.some(item => item.id === ping.id)) scene.pings.push(ping)
+  } catch (error) { report(error) }
+}
 async function saveRulerColor(event: Event) {
   const input = event.target as HTMLInputElement
   const color = input.value
@@ -348,14 +357,14 @@ onBeforeUnmount(() => {
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20M2 15h20M8 4v5m8-5v5m-4 0v6m-4 0v5m8-5v5"/></svg>
         </button><button v-if="master" title="Novo personagem" aria-label="Novo personagem" @click="openPanel('characters'); openCharacter()">+</button><button title="Configurar cenário" aria-label="Configurar cenário" @click="openPanel('settings')">▦</button><button title="Centralizar cenário" aria-label="Centralizar cenário" @click="board?.center()"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M7 12h10m-5-5v10" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button></div><span class="tools-bottom">SJ</span></nav>
         <section class="table-scene" aria-label="Área de jogo"><div v-if="master" class="layer-picker"><label for="active-layer">Camada de edição</label><FilterSelect id="active-layer" aria-label="Camada de edição" v-model="editingLayer" :options="editingLayers" compact /></div><div class="scene-caption"><span class="scene-dot"></span> {{ state.scene.name }} <span class="scene-dimensions">{{ Math.ceil(state.scene.width / state.scene.cell_size) }} × {{ Math.ceil(state.scene.height / state.scene.cell_size) }} células · {{ state.scene.snap && state.scene.grid_type !== 'none' ? 'Encaixe ativo' : 'Movimento livre' }}</span></div>
-          <TabletopBoard :ruler-color="state.user.ruler_color" :wall-options="wallOptions" :wall-id="wallId" @pick-wall="pickWall" @wall="changeWall" :key="state.scene.id" ref="board" :scene="state.scene" :tokens="state.tokens" :objects="state.objects" :layer="master ? editingLayer : 'geral'" :user-id="state.user.id" :master="master" :tool="tool" :selected="selected" :locked="busy" @move="moveToken" @resize="resizeToken" @rotate="rotateToken" @select="selected = $event" @properties="openTokenProperties" @zoom="zoom = $event" @transform="transformImage" @edit="editImage" @remove="removeSelected" @place="placeCharacter" />
+          <TabletopBoard @ping="sendPing" :ruler-color="state.user.ruler_color" :wall-options="wallOptions" :wall-id="wallId" @pick-wall="pickWall" @wall="changeWall" :key="state.scene.id" ref="board" :scene="state.scene" :tokens="state.tokens" :objects="state.objects" :layer="master ? editingLayer : 'geral'" :user-id="state.user.id" :master="master" :tool="tool" :selected="selected" :locked="busy" @move="moveToken" @resize="resizeToken" @rotate="rotateToken" @select="selected = $event" @properties="openTokenProperties" @zoom="zoom = $event" @transform="transformImage" @edit="editImage" @remove="removeSelected" @place="placeCharacter" />
           <div v-if="selectedToken" class="selection-info">
             <span aria-hidden="true" :style="{ background: selectedToken.color }"></span>
             <strong>{{ selectedToken.name }}</strong>
             <button v-for="roll in tokenRolls" :key="roll.id" type="button"
               :aria-label="`Rolar ${roll.label}`" :disabled="busy" @click="rollFromToken(roll)">{{ roll.label }}</button>
           </div>
-          <div class="scene-controls"><span>{{ tool === 'walls' ? 'Fundo · Arraste para desenhar ou editar · Esc cancela' : tool === 'measure' ? `Arraste entre centros · Alt: livre · 1 célula = ${state.scene.distance_per_cell} ${state.scene.distance_unit}` : tool === 'pan' ? 'Arraste o cenário para navegar' : master && (selected === 'background' || selected.startsWith('object:')) ? 'Cantos: proporção/grid · Alt: livre · Duplo clique: editar · Del: excluir' : 'Selecione um token · Arraste o fundo para navegar' }}</span><div><button aria-label="Diminuir zoom" @click="board?.zoomBy(0.8)">−</button><output aria-label="Zoom atual">{{ zoom }}%</output><button aria-label="Aumentar zoom" @click="board?.zoomBy(1.25)">+</button><button aria-label="Ajustar cenário à tela" title="Ajustar cenário à tela" @click="board?.center()"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M7 12h10m-5-5v10" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button></div></div>
+          <div class="scene-controls"><span>{{ tool === 'walls' ? 'Fundo · Arraste para desenhar ou editar · Esc cancela' : tool === 'measure' ? `Arraste entre centros · Alt: livre · 1 célula = ${state.scene.distance_per_cell} ${state.scene.distance_unit}` : tool === 'pan' ? 'Arraste o cenário para navegar' : master && (selected === 'background' || selected.startsWith('object:')) ? 'Cantos: proporção/grid · Alt: livre · Duplo clique: editar · Del: excluir' : 'Segure no mapa para sinalizar · Arraste para navegar' }}</span><div><button aria-label="Diminuir zoom" @click="board?.zoomBy(0.8)">−</button><output aria-label="Zoom atual">{{ zoom }}%</output><button aria-label="Aumentar zoom" @click="board?.zoomBy(1.25)">+</button><button aria-label="Ajustar cenário à tela" title="Ajustar cenário à tela" @click="board?.center()"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M7 12h10m-5-5v10" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button></div></div>
         </section>
         <aside v-if="sidebar" class="table-panel"><nav class="panel-tabs" aria-label="Painéis da mesa"><button v-for="tab in tabs.filter(tab=>master || tab.id!=='layers')" :key="tab.id" :class="{ active: panel === tab.id }" :aria-pressed="panel === tab.id" :aria-label="tab.label" @click="openPanel(tab.id)"><span>{{ tab.icon }}</span>{{ tab.label }}</button></nav>
           <BarrierTools v-if="master && tool === 'walls'" v-model="wallOptions" :can-undo="!!state.scene.undoBarrier" @undo="undoWall" :square="state.scene.grid_type === 'square'" :selected="selectedWall" :busy="busy"

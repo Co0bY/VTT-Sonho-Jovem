@@ -11,7 +11,7 @@ import { distancePixels, drawTokenFog, tokenVisibility, tokenPointVisible, type 
 import type { Scene, Token, Tool, Layer, SceneObject, Rect } from '../tabletop/types'
 import { minimumTokenSize, rotationAngle, tokenBounds, hexGridSegments, imagePoint, imageContains, resizeImage, toWorld, zoomAt, tokenPosition, measureRuler, type Camera, type Point } from '../tabletop/geometry'
 const props = defineProps<{ scene: Scene; rulerColor: string; wallOptions: WallOptions; wallId: string; tokens: Token[]; objects: SceneObject[]; layer: Layer; userId: string; master: boolean; tool: Tool; selected: string; locked: boolean }>()
-const emit = defineEmits<{ wall: [action: WallAction]; pickWall: [id: string]; move: [id: string, point: Point]; select: [id: string]; properties: [id: string]; zoom: [percent: number]; transform: [id:string,rect:Rect]; edit: [id:string,rect:Rect]; remove: [id:string]; place:[id:string,point:Point]; resize:[id:string,rect:Rect]; rotate:[id:string,rotation:number,free:boolean] }>()
+const emit = defineEmits<{ ping: [point: Point]; wall: [action: WallAction]; pickWall: [id: string]; move: [id: string, point: Point]; select: [id: string]; properties: [id: string]; zoom: [percent: number]; transform: [id:string,rect:Rect]; edit: [id:string,rect:Rect]; remove: [id:string]; place:[id:string,point:Point]; resize:[id:string,rect:Rect]; rotate:[id:string,rotation:number,free:boolean] }>()
 const host = ref<HTMLDivElement>(), fog = ref<HTMLCanvasElement>(), failure = ref(''), backgroundError = ref(''), backgroundLoading = ref(false)
 let backgroundTexture: Texture | undefined, backgroundAbort: AbortController | undefined, backgroundVersion = 0
 const fogBuffers: HTMLCanvasElement[] = []
@@ -36,7 +36,23 @@ function preventBrowserMenu(event: MouseEvent) {
 }
 function resetRightClick() { rightClick = undefined }
 const movement = shallowRef<{ start: Point; end: Point; camera: Camera }>()
+const pingCamera = shallowRef({ ...camera })
+let pingTimer: ReturnType<typeof setTimeout> | undefined
+function cancelPing() {
+  clearTimeout(pingTimer)
+  pingTimer = undefined
+}
+function holdForPing(at: Point) {
+  if (at.x < 0 || at.y < 0 || at.x > props.scene.width || at.y > props.scene.height) return
+  const gesture = drag
+  pingTimer = setTimeout(() => {
+    pingTimer = undefined
+    if (gesture !== drag || disposed || props.tool !== 'select') return
+    emit('ping', { x: Math.round(at.x), y: Math.round(at.y) })
+  }, 500)
+}
 function cancelTokenDrag() {
+  cancelPing()
   if (drag?.mode !== 'token') return
   drag = undefined
   paint()
@@ -167,6 +183,8 @@ function clear(container=world) {
 }
 function paint() {
   if (!app || !world || disposed) return
+  if (camera.x !== pingCamera.value.x || camera.y !== pingCamera.value.y || camera.scale !== pingCamera.value.scale)
+    pingCamera.value = { ...camera }
   movement.value = drag?.mode === 'token' && drag.moved && drag.token && drag.position
     && (drag.token.x !== drag.position.x || drag.token.y !== drag.position.y)
     ? { start: drag.token, end: drag.position, camera: { ...camera } } : undefined
@@ -553,7 +571,11 @@ function down(event: PointerEvent) {
       if(rect && (object||contains(at,rect)) && !props.locked){
         emit('select',object?`object:${object.id}`:'background')
         drag={pointer:event.pointerId,mode:object?'object':'background',object,rect:{x:rect.x,y:rect.y,width:rect.width,height:rect.height,rotation:rect.rotation??0},start:at,camera:{...camera},offset:{x:at.x-rect.x,y:at.y-rect.y},position:{x:rect.x,y:rect.y}}
-      }else{if(props.tool==='select')emit('select','');drag={pointer:event.pointerId,mode:'pan',start:screen,camera:{...camera}}}
+      } else {
+        if (props.tool === 'select') emit('select', '')
+        drag = { pointer: event.pointerId, mode: 'pan', start: screen, camera: { ...camera } }
+        if (props.tool === 'select' && event.button === 0 && !rect) holdForPing(at)
+      }
     }
   }
   paint()
@@ -589,6 +611,10 @@ function move(event: PointerEvent) {
   const at = point(event)
   if (drag.mode === 'pan') {
     const dx = at.x - drag.start.x, dy = at.y - drag.start.y
+    if (pingTimer) {
+      if (Math.hypot(dx, dy) < 5) return
+      cancelPing()
+    }
     if (drag.contextToken && Math.hypot(dx, dy) >= 4) drag.moved = true
     if (!drag.contextToken || drag.moved) {
       camera.x = drag.camera.x + dx
@@ -642,6 +668,7 @@ function up(event: PointerEvent) {
   }
   if(manipulation){if(manipulation.pointer!==event.pointerId)return;const m=manipulation;manipulation=undefined;if(host.value?.hasPointerCapture(event.pointerId))host.value.releasePointerCapture(event.pointerId);if(event.type!=='pointercancel'){if(m.id.startsWith('token:')){if(m.handle===4)emit('rotate',m.id.slice(6),m.preview.rotation??0,m.free);else emit('resize',m.id.slice(6),m.preview)}else emit('transform',m.id,m.preview)};paint();return}
   if (!drag || drag.pointer !== event.pointerId) return
+  cancelPing()
   if(drag.mode==='measure')ruler=undefined
   const finished = drag; drag = undefined
   if (host.value?.hasPointerCapture(event.pointerId)) host.value.releasePointerCapture(event.pointerId)
@@ -682,7 +709,7 @@ function keyboard(event: KeyboardEvent) {
     if(token||object){event.preventDefault();emit('remove',props.selected)}
     return
   }
-  if (event.key === 'Escape') { manipulation=undefined;drag=undefined;ruler = undefined; emit('select', ''); paint(); return }
+  if (event.key === 'Escape') { cancelPing(); manipulation=undefined;drag=undefined;ruler = undefined; emit('select', ''); paint(); return }
   const token = props.tokens.find(t => t.id === props.selected)
   if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
     if (token && token.layer === props.layer && !props.locked && canMove(token)) {
@@ -711,7 +738,7 @@ watch(() => props.scene.grid_type, () => {
 }, {flush:'post'})
 watch(() => [props.tokens, props.objects, props.scene, props.selected,props.layer,props.wallId,props.rulerColor], paint, { deep: true })
 watch([()=>props.scene.width,()=>props.scene.height],()=>{manipulation=undefined;drag=undefined;center()})
-watch(() => [props.tool,props.layer,props.wallOptions.brush,props.wallOptions.partial], () => { stroke=undefined; erasing=undefined; eraserCursor=undefined; manipulation=undefined;drag = undefined; paint() })
+watch(() => [props.tool,props.layer,props.wallOptions.brush,props.wallOptions.partial], () => { cancelPing(); stroke=undefined; erasing=undefined; eraserCursor=undefined; manipulation=undefined;drag = undefined; paint() })
 onMounted(async () => {
   window.addEventListener('keydown', wallModifier)
   window.addEventListener('keyup', wallModifier)
@@ -737,6 +764,7 @@ onMounted(async () => {
   } catch { failure.value = 'Não foi possível iniciar o cenário. Verifique se a aceleração gráfica do navegador está habilitada e recarregue a página.' }
 })
 onBeforeUnmount(() => {
+  cancelPing()
   window.removeEventListener('keydown', wallModifier)
   window.removeEventListener('keyup', wallModifier)
   window.removeEventListener('blur', wallModifier)
@@ -745,6 +773,22 @@ onBeforeUnmount(() => {
 defineExpose({ cancelDrawing, zoomBy, center, placementPoint, focus:()=>host.value?.focus() })
 </script>
 <template><div ref="host" class="pixi-board" :class="`tool-${tool}`" tabindex="0" role="application" aria-label="Cenário da mesa. Arraste para navegar, use a roda para zoom. Selecione um token e use as setas para movê-lo ou Delete para excluir. Imagens: cantos mantêm proporção no grid; Alt permite tamanho livre." @dragover="dragOver" @drop="dropCharacter" @pointerdown="down" @pointermove="move" @pointerleave="leaveBoard" @pointerup="up" @pointercancel="up" @lostpointercapture="cancelTokenDrag" @contextmenu.prevent @dblclick="doubleClick" @keydown="keyboard" @keyup="keyboard"><p v-if="failure" role="alert" class="board-failure">{{ failure }}</p><p v-if="backgroundLoading" class="background-status" role="status">Carregando imagem…</p><p v-if="tokenImageError" class="background-status" role="alert">{{ tokenImageError }}</p><p v-if="backgroundError" class="background-status" role="alert">{{ backgroundError }}</p></div><canvas ref="fog" class="board-fog" hidden aria-hidden="true"></canvas>
+  <div v-if="scene.pings?.length" class="ping-layer" aria-hidden="true">
+    <span v-for="ping in scene.pings" :key="ping.id" class="map-ping"
+      :style="{ color:ping.color, left:(pingCamera.x + ping.x * pingCamera.scale) + 'px', top:(pingCamera.y + ping.y * pingCamera.scale) + 'px' }"></span>
+  </div>
   <MovementRuler v-if="movement" v-bind="movement" :color="rulerColor" :scene="scene" />
 </template>
 <style scoped>.pixi-board{width:100%;height:100%;overflow:hidden;touch-action:none;outline:none;position:relative}.pixi-board:focus-visible{box-shadow:inset 0 0 0 2px #b48ce9}.pixi-board :deep(canvas){display:block}.board-fog{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.board-fog[hidden]{display:none}.tool-pan{cursor:grab}.tool-measure{cursor:crosshair}.board-failure{padding:40px;color:#ffd1d8;max-width:500px}.background-status{position:absolute;bottom:65px;left:20px;background:#2d203c;color:#e0caef;font-size:11px;padding:10px;border-radius:6px;z-index:2}</style>
+
+<style scoped>
+.ping-layer { position:absolute;inset:0;overflow:hidden;pointer-events:none }
+.map-ping { position:absolute;width:12px;height:12px;transform:translate(-50%,-50%);border-radius:50%;
+  background:currentColor;box-shadow:0 0 0 2px white,0 0 0 4px #21172b;animation:ping-fade 2.6s forwards }
+.map-ping::before,.map-ping::after { content:'';position:absolute;inset:-24px;border-radius:50%;border:3px solid currentColor;
+  box-shadow:0 0 3px #17131e,inset 0 0 3px #17131e;animation:ping-wave 1s ease-out 3 both }
+.map-ping::after { animation-delay:.38s }
+@keyframes ping-wave { from { transform:scale(.23);opacity:1 } to { transform:scale(1.25);opacity:0 } }
+@keyframes ping-fade { 0%,80% { opacity:1 } 100% { opacity:0;visibility:hidden } }
+@media (prefers-reduced-motion:reduce) { .map-ping::before,.map-ping::after { animation:none } }
+</style>
