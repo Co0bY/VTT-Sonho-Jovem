@@ -1,3 +1,4 @@
+import { MapPings } from './map-pings'
 import { changeBarrier } from './barriers'
 import { blocksMove } from './barrier-geometry'
 import { exploration } from './exploration'
@@ -68,6 +69,7 @@ class Accounts {
 }
 @Controller()
 class ApiController {
+  private readonly pings = new MapPings()
   constructor(private readonly accounts: Accounts, private readonly db: Database, private readonly mailer: Mailer, private readonly scenes: Scenes, private readonly storage: Storage, private readonly characters:Characters, private readonly sheetModels: SheetModels) {}
   @Get('health') async health() { await this.db.pool.query('SELECT 1'); return { status: 'ok', database: 'up' } }
   @Post('preferences/ruler-color')
@@ -242,6 +244,13 @@ class ApiController {
     return this.chatPage(id, this.messageCursor(before))
   }
 
+  @Post('campaigns/:id/tabletop/pings')
+  async ping(@Param('id') id: string, @Req() req: Request, @Body() body: { sceneId?: unknown; x?: unknown; y?: unknown }) {
+    this.accounts.mutation(req)
+    const { user, scene } = await this.tableAccess(id, req)
+    return this.pings.send(scene, user, body)
+  }
+
   @Get('campaigns/:id/tabletop') async tabletop(@Param('id') id: string, @Query('after') after: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     res.setHeader('Cache-Control', 'no-store')
     const access = await this.tableAccess(id, req)
@@ -288,7 +297,7 @@ class ApiController {
         token_url: token_file ? `/api/campaigns/${id}/tabletop/characters/${token.character_id}/images/token/${token_file}` : null,
       }
     })
-    return { characters:characters.rows.map(character=>this.characters.present(character, { editable: access.master || character.owner_id === access.user.id, master: access.master })), character_folders:characterFolders.rows, folders:folders.rows, campaign: access.campaign, user: access.user, role: access.master ? 'mestre' : 'jogador', scene: { ...this.scenes.present(access.scene), barriers:access.scene.barriers, undoBarrier: access.master ? access.scene.barrier_undo.at(-1)?.id : undefined, fog }, scenes: sceneList.rows.map(scene => this.scenes.present(scene)), tokens: visibleTokens, objects: objects.rows.map(object=>({...object,image_url:`/api/campaigns/${id}/tabletop/objects/${object.id}/image`})), ...chat, members: members.rows }
+    return { characters:characters.rows.map(character=>this.characters.present(character, { editable: access.master || character.owner_id === access.user.id, master: access.master })), character_folders:characterFolders.rows, folders:folders.rows, campaign: access.campaign, user: access.user, role: access.master ? 'mestre' : 'jogador', scene: { ...this.scenes.present(access.scene), pings: this.pings.list(access.scene.id), barriers:access.scene.barriers, undoBarrier: access.master ? access.scene.barrier_undo.at(-1)?.id : undefined, fog }, scenes: sceneList.rows.map(scene => this.scenes.present(scene)), tokens: visibleTokens, objects: objects.rows.map(object=>({...object,image_url:`/api/campaigns/${id}/tabletop/objects/${object.id}/image`})), ...chat, members: members.rows }
   }
   @Post('campaigns/:id/tabletop/settings') async tableSettings(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() req: Request) {
     this.accounts.mutation(req)
