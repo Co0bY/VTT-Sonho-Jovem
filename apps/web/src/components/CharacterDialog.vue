@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ImagePicker from './ImagePicker.vue'
 import FilterSelect from './FilterSelect.vue'
 import MacroChoicePrompt from './MacroChoicePrompt.vue'
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
@@ -224,7 +225,7 @@ function openSheetWindow() {
   viewport.name = 'viewport'
   viewport.content = 'width=device-width, initial-scale=1'
   popupDocument.head.append(base, viewport)
-  for (const stylesheet of document.head.querySelectorAll('style, link[rel="stylesheet"]')) {
+  for (const stylesheet of document.head.querySelectorAll('style, link[rel="stylesheet"], link[rel="icon"]')) {
     popupDocument.head.append(popupDocument.importNode(stylesheet, true))
   }
 
@@ -331,7 +332,7 @@ onBeforeUnmount(()=>{closeSheetWindow();releasePages();for(const kind of kinds)r
       <template v-else>
       <div class="character-images"><fieldset v-for="kind in (['appearance','token'] as const)" :key="kind" :disabled="busy"><legend>{{ kind === 'appearance' ? 'Aparência' : 'Token' }}</legend>
         <div class="character-image-preview" :class="{ 'token-preview': kind === 'token' }"><img v-if="preview(kind)" :src="preview(kind)!" :alt="kind === 'appearance' ? 'Prévia da aparência' : 'Prévia do token'"><span v-else aria-hidden="true">{{ name.trim().slice(0,1).toUpperCase() || '✧' }}</span></div>
-        <label>{{ kind === 'appearance' ? 'Imagem de aparência' : 'Imagem do token' }}<input :ref="el=>inputs[kind]=el as HTMLInputElement|null" type="file" accept="image/png,image/jpeg,image/webp" @change="selectImage(kind,$event)"></label>
+        <label>{{ kind === 'appearance' ? 'Imagem de aparência' : 'Imagem do token' }}<ImagePicker :filename="uploads[kind]?.name"><input :ref="el=>inputs[kind]=el as HTMLInputElement|null" type="file" :aria-label="kind === 'appearance' ? 'Imagem de aparência' : 'Imagem do token'" accept="image/png,image/jpeg,image/webp" @change="selectImage(kind,$event)"></ImagePicker></label>
         <p>{{ kind === 'appearance' ? 'Retrato exibido no painel lateral.' : 'Imagem usada ao adicionar ao mapa.' }}</p>
         <button v-if="preview(kind) && (kind !== 'token' || !character?.token_url)" type="button" class="text-button" :aria-label="kind === 'appearance' ? 'Remover imagem de aparência' : 'Remover imagem do token'" @click="removeImage(kind)">Remover imagem</button>
       </fieldset></div>

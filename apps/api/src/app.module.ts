@@ -67,6 +67,10 @@ class Accounts {
     cookie(res, token, 604800)
   }
 }
+// Only the center of a public token activates a stair. Reuse this join for reads and moves.
+const stairJoin = `LEFT JOIN tabletop_stairs stair ON stair.scene_id=t.scene_id AND t.layer='geral'
+  AND stair.col=floor(t.x::float8 / grid.cell_size) AND stair.row_index=floor(t.y::float8 / grid.cell_size)`
+
 @Controller()
 class ApiController {
   private readonly pings = new MapPings()
@@ -216,7 +220,9 @@ class ApiController {
     const { rows } = await this.db.pool.query(`SELECT c.id,c.name,c.system,c.owner_id,c.description FROM campaigns c
       WHERE c.id=$1 AND (c.owner_id=$2 OR EXISTS(SELECT 1 FROM campaign_members m WHERE m.campaign_id=c.id AND m.user_id=$2))`, [id, user.id])
     if (!rows[0]) throw new ForbiddenException('Você não participa desta mesa.')
-    return { user, campaign: rows[0], master: rows[0].owner_id === user.id, scene: await this.scenes.active(id) }
+    const master = rows[0].owner_id === user.id
+    const root = await this.scenes.active(id)
+    return { user, campaign: rows[0], master, ...await this.scenes.floors(root, user.id, master) }
   }
   private messageCursor(value: unknown) {
     if (value === undefined) return null
@@ -244,6 +250,62 @@ class ApiController {
     return this.chatPage(id, this.messageCursor(before))
   }
 
+  @Post('campaigns/:id/tabletop/stairs')
+  async stairs(@Param('id') id: string, @Req() req: Request, @Body() body: Record<string,unknown>) {
+    this.accounts.mutation(req)
+    const { root, scene, master } = await this.tableAccess(id,req)
+    if (!master) throw new ForbiddenException('Somente o mestre pode editar escadas.')
+    if (body?.sceneId !== scene.id) throw new ConflictException('O andar ativo mudou.')
+    return this.scenes.setStair(root,scene,body)
+  }
+
+  @Post('campaigns/:id/tabletop/floor/create')
+  async createFloor(@Param('id') id: string, @Req() req: Request, @Body() body: {rootId?: string}) {
+    this.accounts.mutation(req)
+    const {root, user, master} = await this.tableAccess(id,req)
+    if (!master) throw new ForbiddenException('Somente o mestre pode criar andares.')
+    if (body?.rootId !== root.id) throw new ConflictException('O cenário ativo mudou.')
+    return this.scenes.createFloor(root,user.id)
+  }
+
+  @Post('campaigns/:id/tabletop/floor/remove')
+  async removeFloor(@Param('id') id: string, @Req() req: Request, @Body() body: {sceneId?: string}) {
+    this.accounts.mutation(req)
+    const {root,scene,master,campaign} = await this.tableAccess(id,req)
+    if (!master) throw new ForbiddenException('Somente o mestre pode excluir andares.')
+    if (body?.sceneId !== scene.id) throw new ConflictException('O andar ativo mudou.')
+    if (!scene.floor_parent) throw new BadRequestException('O primeiro andar é a base do cenário.')
+    const client = await this.db.pool.connect()
+    const files: string[] = []
+    try {
+      await client.query('BEGIN')
+      await client.query('SELECT id FROM campaigns WHERE id=$1 FOR UPDATE',[id])
+      const floor = await client.query('SELECT background_file FROM tabletop_scenes WHERE id=$1 AND floor_parent=$2 FOR UPDATE',[scene.id,root.id])
+      if (!floor.rowCount) throw new ConflictException('Andar já excluído.')
+      const objects = await client.query('SELECT filename FROM tabletop_objects WHERE scene_id=$1',[scene.id])
+      files.push(floor.rows[0].background_file,...objects.rows.map(item=>item.filename))
+      await client.query('DELETE FROM tabletop_floor_views WHERE root_id=$1 AND floor_number=$2',[root.id,scene.floor_number])
+      await client.query('DELETE FROM tabletop_scenes WHERE id=$1 AND floor_parent=$2',[scene.id,root.id])
+      await client.query('COMMIT')
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally { client.release() }
+    for (const filename of files.filter(Boolean)) {
+      try { await this.storage.remove(campaign.owner_id,id,'cenarios',filename) }
+      catch { console.warn('Não foi possível limpar uma imagem do andar excluído.') }
+    }
+    return {ok:true}
+  }
+
+  @Post('campaigns/:id/tabletop/floor')
+  async floor(@Param('id') id: string, @Req() req: Request, @Body() body: { rootId?: string; floor?: unknown }) {
+    this.accounts.mutation(req)
+    const { root, user, createdLevels, levels } = await this.tableAccess(id, req)
+    if (body?.rootId !== root.id) throw new ConflictException('O cenário ativo mudou.')
+    return this.scenes.selectFloor(root, user.id, createdLevels ?? levels, body.floor)
+  }
+
   @Post('campaigns/:id/tabletop/pings')
   async ping(@Param('id') id: string, @Req() req: Request, @Body() body: { sceneId?: unknown; x?: unknown; y?: unknown }) {
     this.accounts.mutation(req)
@@ -255,14 +317,18 @@ class ApiController {
     res.setHeader('Cache-Control', 'no-store')
     const access = await this.tableAccess(id, req)
     const cursor = this.messageCursor(after)
-    const [sceneList, tokens, chat, members, objects, folders, characters, characterFolders] = await Promise.all([
-      this.db.pool.query('SELECT * FROM tabletop_scenes WHERE campaign_id=$1 AND ($2::boolean OR id=$3) ORDER BY created_at,id', [id, access.master, access.scene.id]),
-      this.db.pool.query(`SELECT t.id,t.character_id,t.owner_id,t.name,t.color,t.x,t.y,t.width,t.height,t.rotation,t.layer,c.token_file,t.settings,
+    const floorIds = [...access.below.map(level => level.id), access.scene.id]
+    const [stairs, sceneList, tokens, chat, members, objects, folders, characters, characterFolders] = await Promise.all([
+      this.db.pool.query(`SELECT col,row_index AS row,s.floor_number AS destination FROM tabletop_stairs
+        JOIN tabletop_scenes s ON s.id=destination WHERE scene_id=$1`, [access.scene.id]),
+      this.db.pool.query('SELECT * FROM tabletop_scenes WHERE campaign_id=$1 AND floor_parent IS NULL AND ($2::boolean OR id=$3) ORDER BY created_at,id', [id, access.master, access.root.id]),
+      this.db.pool.query(`SELECT stair.destination,t.scene_id,t.id,t.character_id,t.owner_id,t.name,t.color,t.x,t.y,t.width,t.height,t.rotation,t.layer,c.token_file,t.settings,
         CASE WHEN t.settings ?| array['defenseFieldId','observationFieldId'] OR jsonb_path_exists(t.settings,'$.bars[*] ? (exists(@.valueFieldId) || exists(@.maxFieldId))')
           THEN c.sheet END AS linked_sheet, t.defense, t.observation
         FROM tabletop_tokens t JOIN tabletop_characters c ON c.id=t.character_id AND c.campaign_id=t.campaign_id
-        WHERE t.campaign_id=$1 AND t.scene_id=$2 AND ($3::boolean OR t.layer<>'mestre')
-        ORDER BY t.created_at,t.id`, [id,access.scene.id,access.master]),
+        JOIN tabletop_scenes grid ON grid.id=t.scene_id ${stairJoin}
+        WHERE t.campaign_id=$1 AND (t.scene_id=ANY($2::uuid[]) OR stair.destination=ANY($2::uuid[])) AND ($3::boolean OR t.layer<>'mestre')
+        ORDER BY t.created_at,t.id`, [id,floorIds,access.master]),
       cursor === null ? this.chatPage(id) : this.db.pool.query(`
         SELECT m.id::text,m.content,m.roll,m.created_at,u.name AS author,u.id AS user_id
         FROM tabletop_messages m JOIN users u ON u.id=m.user_id
@@ -270,40 +336,54 @@ class ApiController {
         .then(({ rows }) => ({ messages: rows })),
       this.db.pool.query(`SELECT u.id,u.name,CASE WHEN u.id=$2 THEN 'mestre' ELSE 'jogador' END AS role FROM users u
         WHERE u.id=$2 OR EXISTS(SELECT 1 FROM campaign_members m WHERE m.campaign_id=$1 AND m.user_id=u.id) ORDER BY u.name`, [id, access.campaign.owner_id]),
-      this.db.pool.query("SELECT id,name,layer,x,y,width,height,rotation FROM tabletop_objects WHERE campaign_id=$1 AND scene_id=$2 AND ($3::boolean OR layer<>'mestre') ORDER BY created_at,id",[id,access.scene.id,access.master]),
+      this.db.pool.query("SELECT scene_id,id,name,layer,x,y,width,height,rotation FROM tabletop_objects WHERE campaign_id=$1 AND scene_id=ANY($2::uuid[]) AND ($3::boolean OR layer<>'mestre') ORDER BY created_at,id",[id,floorIds,access.master]),
       this.db.pool.query('SELECT id,name FROM tabletop_scene_folders WHERE campaign_id=$1 AND $2::boolean ORDER BY lower(name),id',[id,access.master]),
       this.db.pool.query('SELECT * FROM tabletop_characters WHERE campaign_id=$1 AND ($2::boolean OR owner_id=$3 OR $3=ANY(visible_to)) ORDER BY created_at,id',[id,access.master,access.user.id]),
       this.db.pool.query(`SELECT f.id,f.name FROM tabletop_character_folders f WHERE f.campaign_id=$1
         AND ($2::boolean OR EXISTS(SELECT 1 FROM tabletop_characters c WHERE c.folder_id=f.id
         AND (c.owner_id=$3 OR $3=ANY(c.visible_to)))) ORDER BY lower(f.name),f.id`,[id,access.master,access.user.id]),
     ])
-    const view = tokenVisibility(tokens.rows, access.scene, access.user.id, access.master)
-    const fog = view.restricted ? {
-      explored: await exploration(this.db.pool, access.scene, access.user.id, view),
-      view,
-    } : undefined
-    const visibleTokens = tokens.rows.filter(token => tokenPointVisible(token, view)).map(({ token_file, linked_sheet, settings, defense, observation, ...token }) => {
-      const resolve = tokenFieldResolver(linked_sheet)
-      const bars = resolvedBars(settings.bars ?? [], resolve)
-      const privileged = access.master || token.owner_id === access.user.id
-      const { defenseFieldId, observationFieldId, ...publicSettings } = settings
-      const editable = access.master || (token.owner_id === access.user.id && token.layer === 'geral')
-      return {
-        ...token,
-        defense: privileged || settings.privateDefense === false ? resolve(defenseFieldId, defense) : null,
-        observation: privileged ? resolve(observationFieldId, observation) : null,
-        settings: editable ? settings : { ...publicSettings, bars },
-        display_bars: bars,
-        token_url: token_file ? `/api/campaigns/${id}/tabletop/characters/${token.character_id}/images/token/${token_file}` : null,
-      }
-    })
-    return { characters:characters.rows.map(character=>this.characters.present(character, { editable: access.master || character.owner_id === access.user.id, master: access.master })), character_folders:characterFolders.rows, folders:folders.rows, campaign: access.campaign, user: access.user, role: access.master ? 'mestre' : 'jogador', scene: { ...this.scenes.present(access.scene), pings: this.pings.list(access.scene.id), barriers:access.scene.barriers, undoBarrier: access.master ? access.scene.barrier_undo.at(-1)?.id : undefined, fog }, scenes: sceneList.rows.map(scene => this.scenes.present(scene)), tokens: visibleTokens, objects: objects.rows.map(object=>({...object,image_url:`/api/campaigns/${id}/tabletop/objects/${object.id}/image`})), ...chat, members: members.rows }
+    const renderFloor = async (floor: typeof access.scene) => {
+      const onFloor = tokens.rows.filter(token => token.scene_id === floor.id || token.destination === floor.id)
+      const view = tokenVisibility(onFloor, floor, access.user.id, access.master)
+      const fog = view.restricted ? {
+        explored: await exploration(this.db.pool, floor, access.user.id, view),
+        view,
+      } : undefined
+      const visibleTokens = onFloor.filter(token => tokenPointVisible(token, view)).map(({ scene_id, destination, token_file, linked_sheet, settings, defense, observation, ...token }) => {
+        const resolve = tokenFieldResolver(linked_sheet)
+        const bars = resolvedBars(settings.bars ?? [], resolve)
+        const privileged = access.master || token.owner_id === access.user.id
+        const { defenseFieldId, observationFieldId, ...publicSettings } = settings
+        const editable = access.master || (token.owner_id === access.user.id && token.layer === 'geral')
+        return {
+          ...token,
+          defense: privileged || settings.privateDefense === false ? resolve(defenseFieldId, defense) : null,
+          observation: privileged ? resolve(observationFieldId, observation) : null,
+          settings: editable ? settings : { ...publicSettings, bars },
+          display_bars: bars,
+          token_url: token_file ? `/api/campaigns/${id}/tabletop/characters/${token.character_id}/images/token/${token_file}` : null,
+        }
+      })
+      const images = objects.rows.filter(object => object.scene_id === floor.id)
+        .map(({scene_id,...object}) => ({...object,image_url:`/api/campaigns/${id}/tabletop/objects/${object.id}/image`}))
+      return { tokens: visibleTokens, objects: images, fog }
+    }
+    const { tokens: visibleTokens, objects: visibleObjects, fog } = await renderFloor(access.scene)
+    const visibleStairs = stairs.rows.filter(({col,row}) => !fog || tokenPointVisible({
+      x: (col + 0.5) * access.scene.cell_size, y: (row + 0.5) * access.scene.cell_size,
+    }, fog.view))
+    const below = await Promise.all(access.below.map(async floor => ({
+      id: floor.id, floor_number: floor.floor_number, background_url: this.scenes.present(floor).background_url,
+      background_transform: floor.background_transform, barriers: floor.barriers, ...await renderFloor(floor),
+    })))
+    return { characters:characters.rows.map(character=>this.characters.present(character, { editable: access.master || character.owner_id === access.user.id, master: access.master })), character_folders:characterFolders.rows, folders:folders.rows, campaign: access.campaign, user: access.user, role: access.master ? 'mestre' : 'jogador', scene: { ...this.scenes.present(access.scene), stairs: visibleStairs, createdLevels: access.createdLevels, levels: access.levels, below, pings: this.pings.list(access.scene.id), barriers:access.scene.barriers, undoBarrier: access.master ? access.scene.barrier_undo.at(-1)?.id : undefined, fog }, scenes: sceneList.rows.map(scene => this.scenes.present(scene)), tokens: visibleTokens, objects: visibleObjects, ...chat, members: members.rows }
   }
   @Post('campaigns/:id/tabletop/settings') async tableSettings(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() req: Request) {
     this.accounts.mutation(req)
     const access = await this.tableAccess(id, req)
     if (!access.master) throw new ForbiddenException('Somente o mestre pode configurar o grid.')
-    return this.scenes.update(id,access.scene.id,body)
+    return this.scenes.update(id,access.root.id,body)
   }
   @Post('campaigns/:id/tabletop/scenes') async createScene(@Param('id') id: string, @Body() body: unknown, @Req() req: Request) {
     this.accounts.mutation(req)
@@ -362,7 +442,7 @@ class ApiController {
     this.accounts.mutation(req)
     const access = await this.tableAccess(id,req)
     if (!access.master) throw new ForbiddenException('Somente o mestre pode exibir outro cenário.')
-    await this.scenes.find(id,sceneId)
+    if ((await this.scenes.find(id,sceneId)).floor_parent) throw new BadRequestException('Escolha um cenário.')
     await this.db.pool.query('UPDATE tabletop_active_scenes SET scene_id=$1 WHERE campaign_id=$2',[sceneId,id])
     return { ok:true }
   }
@@ -394,7 +474,7 @@ class ApiController {
   @Get('campaigns/:id/tabletop/scenes/:sceneId/background/:filename') async sceneBackground(@Param('id') id: string, @Param('sceneId') sceneId: string, @Param('filename') filename: string, @Req() req: Request, @Res({passthrough:true}) res: Response) {
     const access = await this.tableAccess(id,req)
     const scene = await this.scenes.find(id,sceneId)
-    if (!access.master && access.scene.id !== scene.id) throw new ForbiddenException('Este cenário ainda não está em exibição.')
+    if (!access.master && access.scene.id !== scene.id && !access.below.some(level => level.id === scene.id)) throw new ForbiddenException('Este cenário ainda não está em exibição.')
     if (!scene.background_file || scene.background_file !== filename) throw new NotFoundException('Imagem não encontrada.')
     const file = await this.storage.read(access.campaign.owner_id,id,'cenarios',filename)
     const extension = filename.split('.').pop()
@@ -406,15 +486,15 @@ class ApiController {
   @Post('campaigns/:id/tabletop/scenes/:sceneId/remove') async removeScene(@Param('id') id: string,@Param('sceneId') sceneId: string,@Req() req: Request) {
     this.accounts.mutation(req);const access=await this.tableAccess(id,req)
     if(!access.master) throw new ForbiddenException('Somente o mestre pode excluir cenários.')
-    await this.scenes.find(id,sceneId)
+    if ((await this.scenes.find(id,sceneId)).floor_parent) throw new BadRequestException('Escolha um cenário.')
     const client=await this.db.pool.connect()
     const files:string[]=[]
     try{
       await client.query('BEGIN');await client.query('SELECT id FROM campaigns WHERE id=$1 FOR UPDATE',[id])
-      const remaining=await client.query('SELECT id FROM tabletop_scenes WHERE campaign_id=$1 AND id<>$2 ORDER BY created_at,id',[id,sceneId])
+      const remaining=await client.query('SELECT id FROM tabletop_scenes WHERE campaign_id=$1 AND floor_parent IS NULL AND id<>$2 ORDER BY created_at,id',[id,sceneId])
       if(!remaining.rowCount) throw new ConflictException('A mesa precisa ter pelo menos um cenário.')
       await client.query('UPDATE tabletop_active_scenes SET scene_id=$1 WHERE campaign_id=$2 AND scene_id=$3',[remaining.rows[0].id,id,sceneId])
-      const assets=await client.query('SELECT background_file AS filename FROM tabletop_scenes WHERE id=$1 UNION ALL SELECT filename FROM tabletop_objects WHERE scene_id=$1',[sceneId])
+      const assets=await client.query('SELECT background_file AS filename FROM tabletop_scenes WHERE id=$1 OR floor_parent=$1 UNION ALL SELECT filename FROM tabletop_objects WHERE scene_id IN (SELECT id FROM tabletop_scenes WHERE id=$1 OR floor_parent=$1)',[sceneId])
       files.push(...assets.rows.map(row=>row.filename).filter(Boolean))
       await client.query('DELETE FROM tabletop_scenes WHERE id=$1 AND campaign_id=$2',[sceneId,id]);await client.query('COMMIT')
       for(const filename of files)try{await this.storage.remove(access.campaign.owner_id,id,'cenarios',filename)}catch{console.warn('Não foi possível limpar uma imagem do cenário excluído.')}
@@ -426,7 +506,7 @@ class ApiController {
     if(!access.master)throw new ForbiddenException('Somente o mestre pode redimensionar imagens.')
     const scene=await this.scenes.find(id,sceneId);if(!scene.background_file)throw new BadRequestException('Este cenário não possui imagem de fundo.')
     const size=sceneSize(body,scene,'scene_'),rect=bounds(body,size),cell=integer(body.scene_cell_size??scene.cell_size,32,128,'Tamanho do grid')
-    try{await this.db.pool.query('UPDATE tabletop_scenes SET background_transform=$1,width=$3,height=$4,cell_size=$5 WHERE id=$2',[JSON.stringify(rect),sceneId,size.width,size.height,cell])}catch(error){sceneError(error)}return {ok:true}
+    try{await this.db.pool.query('UPDATE tabletop_scenes SET background_transform=CASE WHEN id=$2 THEN $1::jsonb ELSE background_transform END,width=$3,height=$4,cell_size=$5 WHERE id=$6 OR floor_parent=$6',[JSON.stringify(rect),sceneId,size.width,size.height,cell,scene.floor_parent??scene.id])}catch(error){sceneError(error)}return {ok:true}
   }
   @Post('campaigns/:id/tabletop/tokens/:tokenId/layer') async tokenLayer(@Param('id') id:string,@Param('tokenId') tokenId:string,@Body() body:Record<string,unknown>,@Req() req:Request){
     this.accounts.mutation(req);const access=await this.tableAccess(id,req)
@@ -454,7 +534,7 @@ class ApiController {
     const client=await this.db.pool.connect()
     try{
     await client.query('BEGIN')
-    await client.query('UPDATE tabletop_scenes SET width=$1,height=$2,cell_size=$4 WHERE id=$3',[size.width,size.height,access.scene.id,cell])
+    await client.query('UPDATE tabletop_scenes SET width=$1,height=$2,cell_size=$4 WHERE id=$3 OR floor_parent=$3',[size.width,size.height,access.root.id,cell])
     const result=await client.query('UPDATE tabletop_objects SET x=$1,y=$2,width=$3,height=$4,rotation=$9,layer=COALESCE($5,layer) WHERE id=$6 AND campaign_id=$7 AND scene_id=$8 RETURNING id',[rect.x,rect.y,rect.width,rect.height,body.layer===undefined?null:layer(body.layer),objectId,id,access.scene.id,rect.rotation])
     if(!result.rowCount)throw new NotFoundException('Objeto não encontrado.');await client.query('COMMIT');return {ok:true}
     }catch(error){await client.query('ROLLBACK');sceneError(error)}finally{client.release()}
@@ -471,7 +551,7 @@ class ApiController {
   @Get('campaigns/:id/tabletop/objects/:objectId/image') async objectImage(@Param('id') id:string,@Param('objectId') objectId:string,@Req() req:Request,@Res({passthrough:true}) res:Response){
     const access=await this.tableAccess(id,req)
     if(!uuid.test(objectId))throw new NotFoundException('Imagem não encontrada.')
-    const {rows}=await this.db.pool.query("SELECT filename FROM tabletop_objects WHERE id=$1 AND campaign_id=$2 AND ($3::boolean OR (scene_id=$4 AND layer<>'mestre'))",[objectId,id,access.master,access.scene.id])
+    const {rows}=await this.db.pool.query("SELECT filename FROM tabletop_objects WHERE id=$1 AND campaign_id=$2 AND ($3::boolean OR (scene_id=ANY($4::uuid[]) AND layer<>'mestre'))",[objectId,id,access.master,[access.scene.id,...access.below.map(level=>level.id)]])
     if(!rows[0])throw new NotFoundException('Imagem não encontrada.')
     const file=await this.storage.read(access.campaign.owner_id,id,'cenarios',rows[0].filename)
     const ext=rows[0].filename.split('.').pop();res.setHeader('Content-Type',ext==='jpg'?'image/jpeg':`image/${ext}`);res.setHeader('Cache-Control','private, no-store');res.setHeader('X-Content-Type-Options','nosniff');return new StreamableFile(file.createReadStream())
@@ -591,7 +671,12 @@ class ApiController {
     this.accounts.mutation(req)
     const access = await this.tableAccess(id, req)
     if (!uuid.test(tokenId)) throw new BadRequestException('Token inválido.')
-    const current=await this.db.pool.query("SELECT t.x,t.y,t.layer,t.width,t.height,c.token_file FROM tabletop_tokens t JOIN tabletop_characters c ON c.id=t.character_id AND c.campaign_id=t.campaign_id WHERE t.id=$1 AND t.campaign_id=$2 AND t.scene_id=$3 AND ($4::boolean OR (t.owner_id=$5 AND t.layer='geral'))",[tokenId,id,access.scene.id,access.master,access.user.id])
+    if (body?.sceneId && body.sceneId !== access.scene.id) throw new ConflictException('O andar ativo mudou.')
+    const current=await this.db.pool.query(`SELECT t.scene_id,t.x,t.y,t.layer,t.width,t.height,c.token_file
+      FROM tabletop_tokens t JOIN tabletop_characters c ON c.id=t.character_id AND c.campaign_id=t.campaign_id
+      JOIN tabletop_scenes grid ON grid.id=t.scene_id ${stairJoin}
+      WHERE t.id=$1 AND t.campaign_id=$2 AND (t.scene_id=$3 OR stair.destination=$3)
+      AND ($4::boolean OR (t.owner_id=$5 AND t.layer='geral'))`,[tokenId,id,access.scene.id,access.master,access.user.id])
     if(!current.rowCount)throw new ForbiddenException('Você não pode mover este token.')
     const size=await this.characters.mapSize(access,current.rows[0])
     const coords = position(body?.x, body?.y, access.scene.cell_size, access.scene.snap,access.scene.width,access.scene.height,access.scene.grid_type,size)
@@ -600,10 +685,12 @@ class ApiController {
     if (start.layer === 'geral' && blocksMove(access.scene.barriers, start, coords, radius)) {
       throw new BadRequestException('Uma estrutura bloqueia o caminho. Abra a passagem ou contorne o obstáculo.')
     }
-    const result = await this.db.pool.query(`UPDATE tabletop_tokens SET x=$1,y=$2,width=$8,height=$9 WHERE id=$3 AND campaign_id=$4 AND ($5::boolean OR (owner_id=$6 AND layer='geral')) AND scene_id=$7
-      AND x=$10 AND y=$11 AND EXISTS(SELECT 1 FROM tabletop_scenes WHERE id=$7 AND barriers=$12::jsonb)
+    const result = await this.db.pool.query(`UPDATE tabletop_tokens SET x=$1,y=$2,width=$8,height=$9,scene_id=$7 WHERE id=$3 AND campaign_id=$4 AND ($5::boolean OR (owner_id=$6 AND layer='geral')) AND scene_id=$13
+      AND ($13=$7 OR EXISTS(SELECT 1 FROM tabletop_stairs WHERE scene_id=$13 AND destination=$7
+        AND col=floor($10::float8/$14::int) AND row_index=floor($11::float8/$14::int)))
+      AND x=$10 AND y=$11 AND EXISTS(SELECT 1 FROM tabletop_scenes WHERE id=$7 AND barriers=$12::jsonb AND cell_size=$14::int)
       RETURNING *`, [coords.x, coords.y, tokenId, id, access.master, access.user.id, access.scene.id,size.width,size.height,
-      start.x,start.y,JSON.stringify(access.scene.barriers)])
+      start.x,start.y,JSON.stringify(access.scene.barriers),start.scene_id,access.scene.cell_size])
     if (!result.rowCount) throw new ForbiddenException('Você não pode mover este token.')
     return result.rows[0]
   }
