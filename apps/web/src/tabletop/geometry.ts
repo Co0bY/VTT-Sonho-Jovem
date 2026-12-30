@@ -132,3 +132,7 @@ export function movementRuler(start: Point, end: Point, scene: {
   }
   return { cells, value: scene.snap ? steps * unit : distance(start, end, cell, unit) }
 }
+
+export function squareAt(center: Point, cell: number) {
+  return { col: Math.floor(center.x / cell), row: Math.floor(center.y / cell) }
+}

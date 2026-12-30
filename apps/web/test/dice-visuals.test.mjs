@@ -54,3 +54,8 @@ test('mantém o volume do d8 durante o giro e na pose final', () => {
   }
   assert.deepEqual(labels, ['5'])
 })
+
+test('Fudge mostra os três símbolos e explosões compostas animam cada face', () => {
+  assert.deepEqual(diceInRoll({expression:'3dF',rolls:[-1,0,1]}).map(d=>d.value),[1,2,3])
+  assert.deepEqual(diceInRoll({expression:'1d6!!',rolls:[11],faces:[6,5]}),[{sides:6,value:6},{sides:6,value:5}])
+})

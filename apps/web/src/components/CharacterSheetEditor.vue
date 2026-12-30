@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ImagePicker from './ImagePicker.vue'
 import FilterSelect from './FilterSelect.vue'
 import { selectOptions } from '../tabletop/select-options'
 import { computed, nextTick, ref, watch } from 'vue'
@@ -277,8 +278,8 @@ defineExpose({finishEditing})
     </div>
     <div v-if="editing" class="sheet-tools">
       <label>Imagem de fundo da ficha
-        <input :key="page.id" type="file" accept="image/png,image/jpeg,image/webp" :disabled="disabled"
-          @change="backgroundError=false;emit('background',page.id,$event)">
+        <ImagePicker><input :key="page.id" type="file" aria-label="Imagem de fundo da ficha" accept="image/png,image/jpeg,image/webp" :disabled="disabled"
+          @change="backgroundError=false;emit('background',page.id,$event)"></ImagePicker>
       </label>
       <button v-if="background" type="button" :disabled="disabled" @click="removeBackground">Remover fundo da ficha</button>
       <button type="button" :disabled="disabled || fieldCount>=MAX_SHEET_FIELDS" :aria-pressed="placing" @click="placing ? cancelPlacement() : startPlacement()">{{ placing ? 'Cancelar adição' : '+ Adicionar campo' }}</button>
