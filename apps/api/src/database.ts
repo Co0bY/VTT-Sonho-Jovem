@@ -36,6 +36,19 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
           user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
           PRIMARY KEY(campaign_id, user_id)
         );
+        CREATE TABLE IF NOT EXISTS campaign_covers (
+          campaign_id uuid REFERENCES campaigns(id) ON DELETE CASCADE,
+          user_id uuid REFERENCES users(id) ON DELETE CASCADE,
+          filename text NOT NULL,
+          PRIMARY KEY(campaign_id,user_id)
+        );
+        CREATE TABLE IF NOT EXISTS campaign_presence (
+          campaign_id uuid REFERENCES campaigns(id) ON DELETE CASCADE,
+          session_hash text REFERENCES sessions(token_hash) ON DELETE CASCADE,
+          seen_at timestamptz NOT NULL DEFAULT now(),
+          PRIMARY KEY(campaign_id,session_hash)
+        );
+        CREATE INDEX IF NOT EXISTS presence_session_idx ON campaign_presence(session_hash);
         CREATE TABLE IF NOT EXISTS invitations (
           token_hash text PRIMARY KEY, campaign_id uuid NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
           expires_at timestamptz NOT NULL
@@ -74,6 +87,8 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
           roll jsonb,
           created_at timestamptz NOT NULL DEFAULT now()
         );
+        ALTER TABLE tabletop_messages ADD COLUMN IF NOT EXISTS audience text NOT NULL DEFAULT 'all'
+          CHECK(audience IN ('all','gm','self'));
         CREATE INDEX IF NOT EXISTS tabletop_messages_campaign_idx ON tabletop_messages(campaign_id, id DESC);
         CREATE INDEX IF NOT EXISTS tabletop_tokens_campaign_idx ON tabletop_tokens(campaign_id);
       `)
@@ -135,6 +150,18 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
           created_at timestamptz NOT NULL DEFAULT now(),
           FOREIGN KEY(scene_id,campaign_id) REFERENCES tabletop_scenes(id,campaign_id) ON DELETE CASCADE
         );
+        CREATE TABLE IF NOT EXISTS object_library (
+          id uuid PRIMARY KEY,
+          campaign_id uuid NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+          name varchar(100) NOT NULL,
+          filename text NOT NULL,
+          width double precision NOT NULL CHECK(width>=8),
+          height double precision NOT NULL CHECK(height>=8),
+          rotation double precision NOT NULL DEFAULT 0,
+          light jsonb
+        );
+        CREATE INDEX IF NOT EXISTS object_library_campaign_idx ON object_library(campaign_id);
+        ALTER TABLE tabletop_objects ADD COLUMN IF NOT EXISTS light jsonb;
         ALTER TABLE tabletop_objects ADD COLUMN IF NOT EXISTS rotation double precision NOT NULL DEFAULT 0 CHECK(rotation>=0 AND rotation<360);
         DO $$ DECLARE item record; keeper record; next_name text; suffix integer; BEGIN
           IF NOT EXISTS(SELECT 1 FROM pg_indexes WHERE indexname='tabletop_scene_name_unique') THEN
@@ -179,9 +206,37 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
         END $$;
         DROP TRIGGER IF EXISTS initialize_campaign_scene_trigger ON campaigns;
         CREATE TRIGGER initialize_campaign_scene_trigger AFTER INSERT ON campaigns FOR EACH ROW EXECUTE FUNCTION initialize_campaign_scene();
+        ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS floor_parent uuid REFERENCES tabletop_scenes(id) ON DELETE CASCADE;
+        ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS floor_number integer NOT NULL DEFAULT 1
+          CHECK (floor_number >= 1 AND (floor_parent IS NULL) = (floor_number=1));
+        CREATE UNIQUE INDEX IF NOT EXISTS scene_floor_unique ON tabletop_scenes(floor_parent,floor_number);
+        CREATE TABLE IF NOT EXISTS tabletop_stairs (
+          scene_id uuid REFERENCES tabletop_scenes(id) ON DELETE CASCADE,
+          destination uuid NOT NULL REFERENCES tabletop_scenes(id) ON DELETE CASCADE,
+          col integer CHECK(col>=0), row_index integer CHECK(row_index>=0),
+          PRIMARY KEY(scene_id,col,row_index),
+          CHECK(scene_id<>destination)
+        );
+        CREATE TABLE IF NOT EXISTS tabletop_floor_views (
+          root_id uuid REFERENCES tabletop_scenes(id) ON DELETE CASCADE,
+          user_id uuid REFERENCES users(id) ON DELETE CASCADE,
+          floor_number integer NOT NULL CHECK(floor_number >= 1),
+          PRIMARY KEY(root_id,user_id)
+        );
+        DO $$ BEGIN
+          IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='tabletop_scenes'::regclass
+            AND attname='floor_number' AND atttypid='smallint'::regtype) THEN
+            ALTER TABLE tabletop_scenes DROP CONSTRAINT tabletop_scenes_check,
+              ALTER COLUMN floor_number TYPE integer,
+              ADD CONSTRAINT scene_floor_positive CHECK (floor_number >= 1 AND (floor_parent IS NULL) = (floor_number=1));
+            ALTER TABLE tabletop_floor_views DROP CONSTRAINT tabletop_floor_views_floor_number_check,
+              ALTER COLUMN floor_number TYPE integer,
+              ADD CONSTRAINT view_floor_positive CHECK (floor_number >= 1);
+          END IF;
+        END $$;
         CREATE OR REPLACE FUNCTION require_one_scene() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
           PERFORM id FROM campaigns WHERE id=OLD.campaign_id FOR UPDATE;
-          IF FOUND AND (SELECT count(*) FROM tabletop_scenes WHERE campaign_id=OLD.campaign_id)<=1 THEN
+          IF FOUND AND OLD.floor_parent IS NULL AND (SELECT count(*) FROM tabletop_scenes WHERE campaign_id=OLD.campaign_id AND floor_parent IS NULL)<=1 THEN
             RAISE EXCEPTION 'A mesa precisa ter pelo menos um cenário.' USING ERRCODE='23514';
           END IF;
           RETURN OLD;
@@ -241,6 +296,8 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
           IF NOT FOUND THEN RETURN NULL; END IF;
           rect:=scene.background_transform;
           IF EXISTS(SELECT 1 FROM tabletop_tokens WHERE scene_id=scene.id AND (x<0 OR y<0 OR x>scene.width OR y>scene.height OR (width IS NOT NULL AND (x-width/2<0 OR y-height/2<0 OR x+width/2>scene.width OR y+height/2>scene.height))))
+            OR EXISTS(SELECT 1 FROM tabletop_stairs WHERE scene_id=scene.id AND
+              (scene.grid_type<>'square' OR (col+1)*scene.cell_size>scene.width OR (row_index+1)*scene.cell_size>scene.height))
             OR EXISTS(
               SELECT 1 FROM jsonb_array_elements(scene.barriers) b,
                 LATERAL jsonb_array_elements(b->'points') p

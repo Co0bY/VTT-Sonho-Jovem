@@ -1,5 +1,5 @@
 import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common'
-import { mkdir, writeFile, unlink, open } from 'node:fs/promises'
+import { link, mkdir, writeFile, unlink, open } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { imageSize } from 'image-size'
@@ -30,6 +30,18 @@ export class Storage {
     const name = `${randomUUID()}.${type.extension}`
     await writeFile(join(this.directory(owner, campaign, category), name), file.buffer, { flag: 'wx' })
     return name
+  }
+  // Images are immutable. Separate directory entries let each copy be removed independently.
+  async duplicateObject(owner:string,campaign:string,source:string) {
+    const directory=this.directory(owner,campaign,'cenarios')
+    const original=this.filename(source)
+    const filename=`${randomUUID()}.${original.split('.').pop()}`
+    try { await link(join(directory,original),join(directory,filename)) }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code==='ENOENT') throw new NotFoundException('Imagem não encontrada.')
+      throw error
+    }
+    return filename
   }
   async remove(owner: string, campaign: string, category: 'cenarios' | 'tokens' | 'outros', name: string) {
     try { await unlink(join(this.directory(owner, campaign, category), this.filename(name))) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }

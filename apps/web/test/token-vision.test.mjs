@@ -54,3 +54,21 @@ test('a luz ambiente escolhe um único alcance e fontes locais podem elevar o n�
   assert.ok(!visible('dim', 160))
   assert.ok(!visible('dark', 160, [{ ...torch, x: 660 }]))
 })
+
+test('luz de objeto parte do centro, gira, respeita paredes e não concede visão própria',()=>{
+  const viewer={...origin,id:'hero',settings:{vision:{enabled:true,bright:20,dim:0,dark:0,angle:360}}}
+  const lamp={layer:'geral',x:370,y:380,width:60,height:40,rotation:60,
+    light:{bright:6,dim:9,angle:90,direction:30,color:'#ff8855'}}
+  const view=tokenVisibility([viewer],scene,'player',false,undefined,[lamp])
+  assert.equal(view.brightLights[0].color,0xff8855)
+  assert.equal(view.brightLights[0].radius,120)
+  assert.equal(view.dimLights[0].radius,180)
+  assert.equal(view.sight.length,1)
+  const target={x:500,y:400}
+  assert.ok(tokenPointVisible(target,view))
+  assert.ok(!tokenPointVisible({x:300,y:400},view))
+  const wall={kind:'wall',transparent:false,points:[{x:450,y:200},{x:450,y:600}]}
+  assert.ok(!tokenPointVisible(target,tokenVisibility([viewer],{...scene,barriers:[wall]},'player',false,undefined,[lamp])))
+  assert.ok(!tokenPointVisible(target,tokenVisibility([],scene,'player',false,undefined,[lamp])))
+  assert.equal(tokenVisibility([viewer],scene,'player',false,undefined,[{...lamp,layer:'mestre'}]).brightLights.length,0)
+})

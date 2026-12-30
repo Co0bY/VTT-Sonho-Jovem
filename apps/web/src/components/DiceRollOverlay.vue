@@ -41,7 +41,7 @@ watch(canvas,element=>{
       context.textAlign='center'
       context.textBaseline='middle'
       context.font='600 10px system-ui'
-      context.fillText(`d${die.sides}`,x,(row+.91)*cell)
+      context.fillText(die.fudge ? 'Fudge' : `d${die.sides}`,x,(row+.91)*cell)
     }
     if(now-start<duration)frame=requestAnimationFrame(paint)
   }

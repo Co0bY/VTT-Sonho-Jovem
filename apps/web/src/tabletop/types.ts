@@ -14,7 +14,16 @@ export type Token = TokenProperties & { display_bars?: Pick<TokenBar, 'value' | 
 export type CharacterFolder = {id:string;name:string}
 export type SceneFolder = {id:string;name:string}
 export type MapPing = { id: string; x: number; y: number; color: string }
+export type LowerFloor = Pick<Scene, 'id' | 'floor_number' | 'background_url' | 'background_transform' | 'barriers' | 'fog'> & {
+  tokens: Token[]; objects: SceneObject[]
+}
 export type Scene = {
+  root_id: string
+  stairs: { col:number; row:number; destination:number }[]
+  floor_number: number
+  createdLevels?: number[]
+  levels: number[]
+  below: LowerFloor[]
   pings: MapPing[]
   undoBarrier?: string
   barriers: Barrier[]
@@ -22,8 +31,8 @@ export type Scene = {
   battle_fog: boolean
   fog?: { view: TokenVisibility; explored: { width: number; height: number; step: number; bits: string } }
  folder_id:string|null; id: string; name: string; distance_per_cell: number; distance_unit: string; background_url: string | null; background_transform: Rect | null; cell_size: number; grid_type: 'square' | 'hex' | 'none'; grid_visible: boolean; grid_color: string; grid_opacity: number; snap: boolean; width: number; height: number }
-export type Member = { id: string; name: string; role: string }
-export type Message = { id: string; content: string; author: string; user_id: string; created_at: string; roll: null | { expression: string; rolls: number[]; modifier: number; total: number } | { expression:string; groups:{expression:string;rolls:number[];reduction:Reduction|'sucesso'|null;total:number|null;success?:{min:number;max:number;hits:number;misses:number}}[];combine:Reduction|null;total:number|null } }
+export type Member = { online: boolean; id: string; name: string; role: string }
+export type Message = { audience?: 'all' | 'gm' | 'self'; id: string; content: string; author: string; user_id: string; created_at: string; roll: null | { expression: string; rolls: number[]; faces?: number[]; modifier: number; total: number } | { expression:string; groups:{expression:string;rolls:number[];reduction:Reduction|'sucesso'|null;total:number|null;success?:{min:number;max:number;hits:number;misses:number}}[];combine:Reduction|null;total:number|null } }
 export type ChatPage = { messages: Message[]; hasOlderMessages: boolean }
 export type Tabletop = { campaign: { id: string; name: string; system: string; description: string }; user: { id: string; name: string; ruler_color: string }; role: string; characters:Character[]; character_folders:CharacterFolder[]; folders:SceneFolder[]; scene: Scene; scenes: Scene[]; tokens: Token[]; objects: SceneObject[]; messages: Message[]; hasOlderMessages?: boolean; members: Member[] }
 export type Tool = 'walls' | 'select' | 'pan' | 'measure'

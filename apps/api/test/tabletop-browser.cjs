@@ -48,6 +48,188 @@ async function screenshotHasColor(page,buffer,color,tolerance=0){
     return false
   },{bytes:[...buffer],color,tolerance})
 }
+async function checkLauncher() {
+  const guest=await contextFor(playerToken)
+  const page=await guest.newPage()
+  page.setDefaultTimeout(8000)
+  await page.goto(`http://127.0.0.1:9014/mesas/${campaignId}`)
+  const button=page.getByRole('button',{name:'Lançador de dados',exact:true})
+  await button.click()
+  const launcher=page.getByRole('region',{name:'Lançador de dados'})
+  await launcher.waitFor()
+  assert.equal(await launcher.locator('.die-row button').count(),48)
+  await launcher.getByText('Secreto',{exact:true}).click()
+  await launcher.getByRole('button',{name:'Rolar 4 Fudge'}).click()
+  await launcher.getByText(/Secreto · 4dF =/).waitFor()
+  await page.locator('.chat-message').filter({hasText:'SECRETO · ROLAGEM · 4dF'}).waitFor()
+  await launcher.getByText('GM',{exact:true}).click()
+  await launcher.getByRole('button',{name:'Rolar 2 D100',exact:true}).click()
+  await launcher.getByText(/GM · 2d100 =/).waitFor()
+  const masterMessages=(await snapshot()).messages
+  assert.equal(masterMessages.at(-1).roll.expression,'2d100')
+  assert.ok(!masterMessages.some(m=>m.audience==='self' && m.user_id===playerId))
+  await launcher.getByText('Todos',{exact:true}).click()
+  await launcher.getByText('!!',{exact:true}).click()
+  await launcher.getByText(/Avançado/).click()
+  await launcher.getByLabel('Bônus',{exact:true}).fill('-2')
+  await launcher.getByRole('button',{name:'Rolar dados',exact:true}).click()
+  await launcher.getByText(/Todos · 1d20!!-2 =/).waitFor()
+  assert.equal((await snapshot()).messages.at(-1).roll.expression,'1d20!!-2')
+  await page.keyboard.press('Escape')
+  await launcher.waitFor({state:'hidden'})
+  await page.setViewportSize({width:360,height:640})
+  await button.click()
+  await launcher.waitFor()
+  await launcher.getByRole('button',{name:'Ordenar resultados'}).click()
+  await launcher.getByRole('button',{name:'Rolar dados',exact:true}).click()
+  await launcher.getByText(/Todos · 1d20!!s-2 =/).waitFor()
+  assert.ok(await launcher.locator('output').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight))
+  assert.ok(await launcher.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth))
+  await guest.unrouteAll({behavior:'wait'})
+  await guest.close()
+}
+
+async function checkDashboard() {
+  const owner=await contextFor(ownerToken), guest=await contextFor(playerToken)
+  const table=await owner.newPage(), home=await guest.newPage()
+  const url='http://127.0.0.1:9014/'
+  await table.goto(url+'mesas/'+campaignId)
+  await table.locator('.pixi-board canvas').waitFor()
+  await home.goto(url)
+  await home.getByRole('button',{name:/Ver detalhes/}).click()
+  const details=home.locator('.campaign-details')
+  await details.locator('li').filter({hasText:'Mestre Navegador'}).getByText('Online',{exact:true}).waitFor()
+  await details.locator('li').filter({hasText:'Jogador Navegador'}).getByText('Offline',{exact:true}).waitFor()
+  await details.getByLabel('Capa da mesa',{exact:true}).setInputFiles({name:'capa.png',mimeType:'image/png',buffer:sampleImage()})
+  await details.locator('.cover-preview').waitFor()
+  await home.reload()
+  await home.locator('.card-cover img').evaluate(img=>img.decode())
+  await home.getByRole('button',{name:/Alterar capa/}).click()
+  await details.getByRole('button',{name:'Restaurar capa padrão'}).click()
+  await details.locator('.cover-preview').waitFor({state:'hidden'})
+  await Promise.all([owner,guest].map(context=>context.unrouteAll({behavior:'wait'})))
+  await owner.close()
+  await guest.close()
+}
+
+async function checkFloors() {
+  const post=async(path,data)=>{
+    const response=await fetch(`http://127.0.0.1:3104/campaigns/${campaignId}/tabletop/${path}`,{
+      method:'POST',headers:{Cookie:`vtt_session=${ownerToken}`,'Content-Type':'application/json'},body:JSON.stringify(data),
+    })
+    const result=await response.json()
+    assert.equal(response.status,201,JSON.stringify(result))
+    return result
+  }
+  const root=await post('scenes',{name:'Torre de vidro',width:512,height:384,cell_size:64})
+  await post(`scenes/${root.id}/activate`,{})
+  for (const x of [96,224]) await post('tokens',{name:'Vigia',owner_id:x===96?ownerId:playerId,x,y:160,color:'#00ee55'})
+  const master=await contextFor(ownerToken), guest=await contextFor(playerToken)
+  const page=await master.newPage(), client=await guest.newPage()
+  const url=`http://127.0.0.1:9014/mesas/${campaignId}`
+  await page.goto(url)
+  await page.locator('.pixi-board canvas').waitFor()
+  await chooseOption(page.getByLabel('Camada de edição',{exact:true}), 'fundo')
+  const select=page.getByRole('combobox',{name:'Andar em exibição',exact:true})
+  const icon=await page.locator('link[rel=icon]').evaluate(async link=>{
+    const image=new Image()
+    image.src=link.href
+    await image.decode()
+    return [image.naturalWidth,image.naturalHeight]
+  })
+  assert.deepEqual(icon,[160,160])
+  async function floorOptions(input) {
+    await input.click()
+    const labels=await input.page().getByRole('listbox',{name:'Opções de Andar em exibição'}).getByRole('option').allTextContents()
+    await input.press('Escape')
+    return labels.map(label=>label.replace('✓','').trim())
+  }
+  assert.equal((await floorOptions(select)).length,1)
+  const addFloor=page.getByRole('button',{name:'Criar andar',exact:true})
+  const deleteFloor=page.getByRole('button',{name:'Excluir andar',exact:true})
+  assert.equal(await deleteFloor.count(),0)
+  for (let n=2;n<=5;n++) {
+    await addFloor.click()
+    await until(async()=> await select.inputValue()===`Andar ${n} · vazio` && await select.isEnabled())
+  }
+  const confirmation=page.getByRole('dialog').filter({hasText:'Excluir o andar 5?'})
+  await deleteFloor.click()
+  await confirmation.getByRole('button',{name:'Cancelar'}).click()
+  await confirmation.waitFor({state:'hidden'})
+  assert.equal(await select.inputValue(),'Andar 5 · vazio')
+  await deleteFloor.click()
+  await confirmation.getByRole('button',{name:'Excluir andar'}).click()
+  await until(async()=> await select.inputValue()==='Andar 1' && await select.isEnabled())
+  assert.equal((await floorOptions(select)).length,4)
+  await chooseOption(select,'4')
+  await until(async()=> (await snapshot()).scene.floor_number===4 && await select.isEnabled())
+  const chooser=page.waitForEvent('filechooser')
+  await page.getByRole('button',{name:'Adicionar fundo',exact:true}).click()
+  await (await chooser).setFiles({name:'andar.png',mimeType:'image/png',buffer:sampleImage.transparentToken(512,384)})
+  await page.getByRole('button',{name:'Trocar fundo',exact:true}).waitFor()
+  await chooseOption(select,'1')
+  await until(async()=> (await snapshot()).scene.floor_number===1)
+  await client.goto(url)
+  const view=client.getByLabel('Andar em exibição',{exact:true})
+  await view.waitFor()
+  assert.deepEqual(await floorOptions(view),['Andar 1','Andar 4'])
+  await chooseOption(view,'4')
+  await until(async()=> await view.isEnabled() && await view.inputValue()==='Andar 4')
+  const area=await client.locator('.pixi-board').boundingBox()
+  const clip=async x=>client.screenshot({clip:{x:area.x+area.width/2-256+x+10,y:area.y+area.height/2-36,width:8,height:8}})
+  await until(async()=>screenshotHasColor(client,await clip(224),[230,70,45],6))
+  assert.ok(await screenshotHasColor(client,await clip(96),[15,193,86],10),'Token inferior sob área transparente com sombra de altura')
+  assert.equal((await snapshot()).scene.floor_number,1)
+  assert.equal((await snapshot()).tokens.length,2)
+  await chooseOption(view,'1')
+  await until(async()=>screenshotHasColor(client,await clip(224),[0,238,85],5))
+  const stairButton=page.getByRole('button',{name:'Escada',exact:true})
+  await stairButton.click()
+  const board=page.locator('.pixi-board')
+  const bounds=await board.boundingBox()
+  const landing={x:bounds.width/2-32,y:bounds.height/2-32}
+  await board.click({position:landing})
+  await until(async()=> (await snapshot()).scene.stairs.length===1)
+  await client.getByRole('button',{name:'Subir para o 2º'}).click()
+  await until(async()=> await view.inputValue()==='Andar 2' && await view.isEnabled())
+  const x=area.x+area.width/2-32, y=area.y+area.height/2-32
+  await client.mouse.move(x,y)
+  await client.mouse.down()
+  await client.mouse.move(x+64,y,{steps:8})
+  await client.mouse.up()
+  await until(async()=> (await snapshot()).tokens.length===1)
+  await until(async()=> await view.isEnabled() && await client.getByText('Descer para o 1º').count()===0)
+  await client.mouse.click(x+64,y)
+  await client.keyboard.press('ArrowLeft')
+  await client.getByRole('button',{name:'Descer para o 1º'}).click()
+  await until(async()=> await view.inputValue()==='Andar 1' && await view.isEnabled())
+  await client.mouse.click(x,y)
+  await client.keyboard.press('ArrowRight')
+  await until(async()=> (await snapshot()).tokens.some(t=>t.x===288) && await view.isEnabled())
+  await board.click({position:landing})
+  await until(async()=> (await snapshot()).scene.stairs.length===0)
+  await client.mouse.click(x+64,y)
+  await client.keyboard.press('ArrowLeft')
+  await until(async()=> (await snapshot()).tokens.some(t=>t.x===224))
+  await post('barriers',{action:'create',sceneId:root.id,barrier:{
+    kind:'wall',interactive:false,transparent:false,points:[{x:160,y:0},{x:160,y:384}]}})
+  const wall=(await snapshot()).scene.barriers[0]
+  await post('floor',{rootId:root.id,floor:4})
+  await post('tokens',{name:'Observador',owner_id:playerId,x:352,y:160,color:'#bbbbbb'})
+  await db.query('UPDATE tabletop_tokens SET settings=$1 WHERE campaign_id=$2 AND owner_id=$3',[
+    {vision:{enabled:true,bright:18,dim:18,dark:18,angle:360}},campaignId,playerId])
+  await post(`scenes/${root.id}/settings`,{cell_size:64,snap:true,battle_fog:true})
+  await chooseOption(view,'4')
+  await client.locator('.board-fog').waitFor({state:'visible'})
+  await until(async()=>screenshotHasColor(client,await clip(96),[6,10,18],5))
+  await post('floor',{rootId:root.id,floor:1})
+  await post('barriers',{action:'remove',id:wall.id,sceneId:root.id})
+  await until(async()=>screenshotHasColor(client,await clip(96),[6,200,86],8))
+  await Promise.all([master,guest].map(context=>context.unrouteAll({behavior:"wait"})))
+  await master.close()
+  await guest.close()
+}
+
 async function checkPlayerOpenings() {
   const post = async (path, data) => {
     const response = await fetch(`http://127.0.0.1:3104/campaigns/${campaignId}/tabletop/${path}`, {
@@ -100,6 +282,24 @@ async function main() {
   await db.query('INSERT INTO campaigns(id,owner_id,name,description,system) VALUES($1,$2,$3,$4,$5)',[campaignId,ownerId,'Crônicas do Crepúsculo','Uma aventura para testar o cenário, reunir o grupo e deixar os dados decidirem.','Sistema próprio'])
   await db.query('INSERT INTO campaign_members VALUES($1,$2)',[campaignId,playerId])
   browser=await chromium.launch({headless:true,args:['--no-sandbox','--enable-unsafe-swiftshader']})
+  if (process.argv.includes('--launcher')) {
+    await checkLauncher()
+    assert.deepEqual(errors,[])
+    console.log('PASS lançador lateral, Fudge, privacidade, rolagem avançada e mobile')
+    return
+  }
+  await checkDashboard()
+  if (process.argv.includes('--dashboard')) {
+    assert.deepEqual(errors,[])
+    console.log('PASS capa e presença no painel')
+    return
+  }
+  if (process.argv.includes('--floors')) {
+    await checkFloors()
+    assert.deepEqual(errors,[])
+    console.log('PASS andares, escadas e visão')
+    return
+  }
   const ownerContext=await contextFor(ownerToken)
   await ownerContext.addInitScript(()=>{
     window.diceSounds=0
@@ -129,7 +329,10 @@ async function main() {
     await page.mouse.up()
   }
   await wallPanel.getByRole('button',{name:'Porta',exact:true}).click()
-  await wallPanel.getByLabel('Permitida interação').check()
+  const interaction=wallPanel.getByLabel('Permitida interação')
+  assert.equal(await interaction.evaluate(el=>getComputedStyle(el).appearance),'none')
+  await interaction.check()
+  assert.notEqual(await interaction.evaluate(el=>getComputedStyle(el,'::before').content),'none')
   await wallPanel.getByLabel('Permitir visão').check()
   await drawWall(wallX,wallY-32,0,64)
   await until(async()=> (await snapshot()).scene.barriers.length===1)
@@ -729,7 +932,9 @@ async function main() {
   assert.equal(await page.getByLabel('Código da cor do grid',{exact:true}).inputValue(),'#ffcc00')
   await page.getByLabel('Opacidade das linhas do grid (%)',{exact:true}).fill('73')
   assert.equal(await page.getByRole('slider',{name:'Ajustar opacidade do grid'}).inputValue(),'73')
-  await page.getByRole('slider',{name:'Ajustar opacidade do grid'}).focus()
+  const opacitySlider=page.getByRole('slider',{name:'Ajustar opacidade do grid'})
+  assert.equal(await opacitySlider.evaluate(el=>getComputedStyle(el).getPropertyValue('--fill').trim()),'73%')
+  await opacitySlider.focus()
   await page.keyboard.press('ArrowRight')
   assert.equal(await page.getByLabel('Opacidade das linhas do grid (%)',{exact:true}).inputValue(),'74')
   await page.screenshot({path:path.join(root,'analise-arquivo/aparencia-grid.png'),fullPage:true})
@@ -746,7 +951,11 @@ async function main() {
   async function canvasSnapshot(){
     await page.locator('.q-dialog').waitFor({state:'hidden'})
     await page.locator('.background-status').waitFor({state:'hidden'})
-    return page.locator('.pixi-board canvas').screenshot({animations:'disabled'})
+    // The floor picker floats above the canvas. Its rounded input corners can
+    // rasterize differently after a dialog closes. checkFloors covers the picker.
+    return page.locator('.pixi-board canvas').screenshot({
+      animations:'disabled', style:'.floor-picker { visibility:hidden }',
+    })
   }
   async function gridRoundTrip(sceneName,reloadHex=false){
     await page.locator('.pixi-board').focus();await page.keyboard.press('Escape')
@@ -881,6 +1090,8 @@ async function main() {
   const objectScale=Math.max(0.02,Math.min(1,Math.min((sceneBounds.width-140)/resizedScene.width,(sceneBounds.height-140)/resizedScene.height)))
   const objectX=sceneBounds.x+(sceneBounds.width-resizedScene.width*objectScale)/2+(object.x+object.width/2)*objectScale
   const objectY=sceneBounds.y+(sceneBounds.height-resizedScene.height*objectScale)/2+(object.y+object.height/2)*objectScale
+  await page.locator('.layer-object-list').getByText('Árvore',{exact:true}).waitFor()
+  await page.waitForFunction(()=>!document.querySelector('.table-status')?.textContent.includes('Salvando'))
   await page.mouse.dblclick(objectX,objectY)
   await page.getByRole('heading',{name:'Redimensionar imagem',exact:true}).waitFor()
   await page.getByLabel('Largura (pixels)',{exact:true}).fill('320')
@@ -987,11 +1198,17 @@ async function main() {
   assert.equal(await messages.count(),50)
   assert.ok(await chat.evaluate(el=>Math.abs(el.scrollHeight-el.clientHeight-el.scrollTop)<2))
 
+  await checkLauncher()
   await checkPlayerOpenings()
+  await checkFloors()
   assert.deepEqual(errors,[])
   console.log('PASS navegador: dashboard → mesa, renderização PixiJS, propriedades, barras vinculadas, auras, condições, imagem e névoa do token, tokens pequenos ampliados ao grid na colocação e no arraste, giro de 15 graus/Alt livre, alças de tokens com tamanho proporcional/Alt, rotação persistida e marcador colorido com inicial, PNG transparente e nome com cor verificados por pixels, personagens de campanha com Aparência/Token separados, criação sem presença automática, arraste para cenário vazio e remoção sem perder cadastro, edição e pop-up mobile, movimento por teclado e arraste real, chat/dados compartilhados, dados 3D e áudio, paginação de chat com posição preservada, duas sessões, pastas com criação/renomeação, recolhimento, movimentação e persistência após reload, exclusão de pasta mantendo o cenário, troca direta Quadrado/Hexagonal com comparação de pixels, com e sem imagem e após reload em Hexagonal, tipos Quadrado/Hexagonal/Nenhum, bloqueio e reativação dos controles de aparência sem perda de valores, cor e opacidade do grid persistidas, campo/barra de opacidade sincronizados, configuração, persistência após reload e layout mobile sem overflow, criação/escala de cenários, upload e renderização de imagem, ativação compartilhada, pop-ups, duplo clique no fundo e nos objetos, alças proporcionais ao grid em objetos e fundo, Alt para tamanho livre, exclusão pelo modal e Delete em objeto/token sem interferir em campos de edição, rotação, ângulo persistido após reload e confirmado no pop-up, camada Mestre privada, dimensões por quadrados/pixels e ajuste conjunto do cenário ao tamanho da imagem.')
 }
 main().catch(error=>{console.error(error);process.exitCode=1}).finally(async()=>{
-  if(browser)await browser.close()
+  if (browser) {
+    // Let the last routed poll finish before disposing its request context.
+    await Promise.all(browser.contexts().map(context=>context.unrouteAll({behavior:'wait'})))
+    await browser.close()
+  }
   try {await db.query('DELETE FROM campaigns WHERE id=$1',[campaignId]);await db.query('DELETE FROM users WHERE id=ANY($1)',[[ownerId,playerId]])} finally {await db.end();if(storageRoot)await rm(storageRoot,{recursive:true,force:true});for(const server of servers){try{process.kill(-server.pid,'SIGTERM')}catch{}}}
 })
