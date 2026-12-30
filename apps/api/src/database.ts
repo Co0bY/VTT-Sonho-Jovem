@@ -36,6 +36,19 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
           user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
           PRIMARY KEY(campaign_id, user_id)
         );
+        CREATE TABLE IF NOT EXISTS campaign_covers (
+          campaign_id uuid REFERENCES campaigns(id) ON DELETE CASCADE,
+          user_id uuid REFERENCES users(id) ON DELETE CASCADE,
+          filename text NOT NULL,
+          PRIMARY KEY(campaign_id,user_id)
+        );
+        CREATE TABLE IF NOT EXISTS campaign_presence (
+          campaign_id uuid REFERENCES campaigns(id) ON DELETE CASCADE,
+          session_hash text REFERENCES sessions(token_hash) ON DELETE CASCADE,
+          seen_at timestamptz NOT NULL DEFAULT now(),
+          PRIMARY KEY(campaign_id,session_hash)
+        );
+        CREATE INDEX IF NOT EXISTS presence_session_idx ON campaign_presence(session_hash);
         CREATE TABLE IF NOT EXISTS invitations (
           token_hash text PRIMARY KEY, campaign_id uuid NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
           expires_at timestamptz NOT NULL

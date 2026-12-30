@@ -48,6 +48,29 @@ async function screenshotHasColor(page,buffer,color,tolerance=0){
     return false
   },{bytes:[...buffer],color,tolerance})
 }
+async function checkDashboard() {
+  const owner=await contextFor(ownerToken), guest=await contextFor(playerToken)
+  const table=await owner.newPage(), home=await guest.newPage()
+  const url='http://127.0.0.1:9014/'
+  await table.goto(url+'mesas/'+campaignId)
+  await table.locator('.pixi-board canvas').waitFor()
+  await home.goto(url)
+  await home.getByRole('button',{name:/Ver detalhes/}).click()
+  const details=home.locator('.campaign-details')
+  await details.locator('li').filter({hasText:'Mestre Navegador'}).getByText('Online',{exact:true}).waitFor()
+  await details.locator('li').filter({hasText:'Jogador Navegador'}).getByText('Offline',{exact:true}).waitFor()
+  await details.getByLabel('Capa da mesa',{exact:true}).setInputFiles({name:'capa.png',mimeType:'image/png',buffer:sampleImage()})
+  await details.locator('.cover-preview').waitFor()
+  await home.reload()
+  await home.locator('.card-cover img').evaluate(img=>img.decode())
+  await home.getByRole('button',{name:/Alterar capa/}).click()
+  await details.getByRole('button',{name:'Restaurar capa padrão'}).click()
+  await details.locator('.cover-preview').waitFor({state:'hidden'})
+  await Promise.all([owner,guest].map(context=>context.unrouteAll({behavior:'wait'})))
+  await owner.close()
+  await guest.close()
+}
+
 async function checkFloors() {
   const post=async(path,data)=>{
     const response=await fetch(`http://127.0.0.1:3104/campaigns/${campaignId}/tabletop/${path}`,{
@@ -218,6 +241,12 @@ async function main() {
   await db.query('INSERT INTO campaigns(id,owner_id,name,description,system) VALUES($1,$2,$3,$4,$5)',[campaignId,ownerId,'Crônicas do Crepúsculo','Uma aventura para testar o cenário, reunir o grupo e deixar os dados decidirem.','Sistema próprio'])
   await db.query('INSERT INTO campaign_members VALUES($1,$2)',[campaignId,playerId])
   browser=await chromium.launch({headless:true,args:['--no-sandbox','--enable-unsafe-swiftshader']})
+  await checkDashboard()
+  if (process.argv.includes('--dashboard')) {
+    assert.deepEqual(errors,[])
+    console.log('PASS capa e presença no painel')
+    return
+  }
   if (process.argv.includes('--floors')) {
     await checkFloors()
     assert.deepEqual(errors,[])

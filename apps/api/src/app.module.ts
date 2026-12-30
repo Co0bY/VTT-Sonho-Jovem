@@ -207,22 +207,95 @@ class ApiController {
     const user = await this.accounts.user(req)
     return (await this.db.pool.query(`SELECT c.*, CASE WHEN c.owner_id=$1 THEN 'mestre' ELSE 'jogador' END AS role,
       (SELECT count(*)::int FROM campaign_members m WHERE m.campaign_id=c.id)+1 AS participants
-      FROM campaigns c WHERE c.owner_id=$1 OR EXISTS(SELECT 1 FROM campaign_members m WHERE m.campaign_id=c.id AND m.user_id=$1) ORDER BY c.created_at DESC`, [user.id])).rows
+      ,COALESCE(personal.filename,shared.filename) AS cover, personal.filename IS NOT NULL AS own_cover
+      FROM campaigns c
+      LEFT JOIN campaign_covers personal ON personal.campaign_id=c.id AND personal.user_id=$1
+      LEFT JOIN campaign_covers shared ON shared.campaign_id=c.id AND shared.user_id=c.owner_id
+      WHERE c.owner_id=$1 OR EXISTS(SELECT 1 FROM campaign_members m WHERE m.campaign_id=c.id AND m.user_id=$1) ORDER BY c.created_at DESC`, [user.id])).rows
   }
   @Post('campaigns') async create(@Body() body: unknown, @Req() req: Request) {
     this.accounts.mutation(req)
     const user = await this.accounts.user(req)
     return (await this.db.pool.query('INSERT INTO campaigns(id,owner_id,name,description,system) VALUES($1,$2,$3,$4,$5) RETURNING *', [randomUUID(), user.id, field(body, 'name', 2, 100), field(body, 'description', 0, 1000), field(body, 'system', 2, 80)])).rows[0]
   }
-  private async tableAccess(id: string, req: Request) {
+  private async campaignAccess(id: string, req: Request) {
     const user = await this.accounts.user(req)
     if (!uuid.test(id)) throw new BadRequestException('Mesa inválida.')
     const { rows } = await this.db.pool.query(`SELECT c.id,c.name,c.system,c.owner_id,c.description FROM campaigns c
       WHERE c.id=$1 AND (c.owner_id=$2 OR EXISTS(SELECT 1 FROM campaign_members m WHERE m.campaign_id=c.id AND m.user_id=$2))`, [id, user.id])
     if (!rows[0]) throw new ForbiddenException('Você não participa desta mesa.')
     const master = rows[0].owner_id === user.id
+    return { user, campaign: rows[0], master }
+  }
+  private async tableAccess(id: string, req: Request) {
+    const access = await this.campaignAccess(id,req)
     const root = await this.scenes.active(id)
-    return { user, campaign: rows[0], master, ...await this.scenes.floors(root, user.id, master) }
+    return { ...access, ...await this.scenes.floors(root, access.user.id, access.master) }
+  }
+
+  private group(id: string, owner: string, viewer?: string) {
+    return this.db.pool.query(`SELECT u.id,u.name,CASE WHEN u.id=$2 THEN 'mestre' ELSE 'jogador' END AS role,
+      (u.id IS NOT DISTINCT FROM $3::uuid OR EXISTS (
+        SELECT 1 FROM campaign_presence p JOIN sessions s ON s.token_hash=p.session_hash
+        WHERE p.campaign_id=$1 AND s.user_id=u.id AND s.expires_at>now()
+          AND p.seen_at > now()-interval '30 seconds'
+      )) AS online
+      FROM users u WHERE u.id=$2 OR EXISTS(SELECT 1 FROM campaign_members m WHERE m.campaign_id=$1 AND m.user_id=u.id)
+      ORDER BY u.name,u.id`, [id,owner,viewer ?? null])
+  }
+
+  @Get('campaigns/:id/group')
+  async campaignGroup(@Param('id') id: string, @Req() req: Request, @Res({passthrough:true}) res: Response) {
+    res.setHeader('Cache-Control','no-store')
+    const {campaign} = await this.campaignAccess(id,req)
+    return (await this.group(id,campaign.owner_id)).rows
+  }
+
+  @Get('campaigns/:id/cover/:filename')
+  async campaignCover(@Param('id') id: string, @Param('filename') filename: string, @Req() req: Request, @Res({passthrough:true}) res: Response) {
+    const {user,campaign} = await this.campaignAccess(id,req)
+    const allowed = await this.db.pool.query('SELECT 1 FROM campaign_covers WHERE campaign_id=$1 AND user_id IN ($2,$3) AND filename=$4',[id,user.id,campaign.owner_id,filename])
+    if (!allowed.rowCount) throw new NotFoundException('Capa indisponível.')
+    const file = await this.storage.read(campaign.owner_id,id,'outros',filename)
+    const ext = filename.split('.').pop()
+    res.setHeader('Content-Type',ext==='jpg'?'image/jpeg':`image/${ext}`)
+    res.setHeader('Cache-Control','private, no-store')
+    res.setHeader('X-Content-Type-Options','nosniff')
+    return new StreamableFile(file.createReadStream())
+  }
+
+  @Post('campaigns/:id/cover')
+  @UseInterceptors(FileInterceptor('image',{limits:{fileSize:MAX_IMAGE_BYTES,files:1,fields:0}}))
+  async changeCover(@Param('id') id: string, @Req() req: Request, @UploadedFile() file?: Express.Multer.File) {
+    return this.storeCover(id,req,file)
+  }
+
+  @Post('campaigns/:id/cover/remove')
+  async removeCover(@Param('id') id: string, @Req() req: Request) {
+    return this.storeCover(id,req,null)
+  }
+
+  private async storeCover(id: string, req: Request, file: Express.Multer.File | null | undefined) {
+    this.accounts.mutation(req)
+    const {user,campaign} = await this.campaignAccess(id,req)
+    const client = await this.db.pool.connect()
+    let filename: string | undefined
+    let previous: string | undefined
+    try {
+      if (file !== null) filename = await this.storage.saveImage(campaign.owner_id,id,'outros',file)
+      await client.query('BEGIN')
+      await client.query('SELECT id FROM campaigns WHERE id=$1 FOR UPDATE',[id])
+      const old = await client.query('DELETE FROM campaign_covers WHERE campaign_id=$1 AND user_id=$2 RETURNING filename',[id,user.id])
+      previous = old.rows[0]?.filename
+      if (filename) await client.query('INSERT INTO campaign_covers(campaign_id,user_id,filename) VALUES ($1,$2,$3)',[id,user.id,filename])
+      await client.query('COMMIT')
+    } catch (error) {
+      await client.query('ROLLBACK')
+      if (filename) await this.storage.remove(campaign.owner_id,id,'outros',filename)
+      throw error
+    } finally { client.release() }
+    if (previous) await this.storage.remove(campaign.owner_id,id,'outros',previous)
+    return {ok:true}
   }
   private messageCursor(value: unknown) {
     if (value === undefined) return null
@@ -317,6 +390,11 @@ class ApiController {
     res.setHeader('Cache-Control', 'no-store')
     const access = await this.tableAccess(id, req)
     const cursor = this.messageCursor(after)
+    // Reuse the live tabletop poll. Opening the dashboard alone never marks a member online.
+    await this.db.pool.query(`INSERT INTO campaign_presence(campaign_id,session_hash)
+      SELECT $1,token_hash FROM sessions WHERE token_hash=$2 AND expires_at>now()
+      ON CONFLICT (campaign_id,session_hash) DO UPDATE SET seen_at=now()
+        WHERE campaign_presence.seen_at<now()-interval '8 seconds'`,[id,digest(sessionToken(req))])
     const floorIds = [...access.below.map(level => level.id), access.scene.id]
     const [stairs, sceneList, tokens, chat, members, objects, folders, characters, characterFolders] = await Promise.all([
       this.db.pool.query(`SELECT col,row_index AS row,s.floor_number AS destination FROM tabletop_stairs
@@ -334,8 +412,7 @@ class ApiController {
         FROM tabletop_messages m JOIN users u ON u.id=m.user_id
         WHERE m.campaign_id=$1 AND m.id>$2 ORDER BY m.id`, [id, cursor])
         .then(({ rows }) => ({ messages: rows })),
-      this.db.pool.query(`SELECT u.id,u.name,CASE WHEN u.id=$2 THEN 'mestre' ELSE 'jogador' END AS role FROM users u
-        WHERE u.id=$2 OR EXISTS(SELECT 1 FROM campaign_members m WHERE m.campaign_id=$1 AND m.user_id=u.id) ORDER BY u.name`, [id, access.campaign.owner_id]),
+      this.group(id,access.campaign.owner_id,access.user.id),
       this.db.pool.query("SELECT scene_id,id,name,layer,x,y,width,height,rotation FROM tabletop_objects WHERE campaign_id=$1 AND scene_id=ANY($2::uuid[]) AND ($3::boolean OR layer<>'mestre') ORDER BY created_at,id",[id,floorIds,access.master]),
       this.db.pool.query('SELECT id,name FROM tabletop_scene_folders WHERE campaign_id=$1 AND $2::boolean ORDER BY lower(name),id',[id,access.master]),
       this.db.pool.query('SELECT * FROM tabletop_characters WHERE campaign_id=$1 AND ($2::boolean OR owner_id=$3 OR $3=ANY(visible_to)) ORDER BY created_at,id',[id,access.master,access.user.id]),

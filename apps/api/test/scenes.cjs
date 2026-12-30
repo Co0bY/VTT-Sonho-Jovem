@@ -26,7 +26,28 @@ async function main(){
   }
   await db.query("INSERT INTO campaigns(id,owner_id,name,system) VALUES($1,$2,'Campanha cenários','Teste'),($3,$2,'Outra campanha','Teste')",[campaign,owner,other])
   await db.query('INSERT INTO campaign_members VALUES($1,$2)',[campaign,player])
+  const home=`campaigns/${campaign}`
+  const group=()=>request(`${home}/group`,200,undefined,1)
+  const card=async actor=>(await request('campaigns',200,undefined,actor)).find(c=>c.id===campaign)
+  await request(`${home}/group`,403,undefined,2)
+  await request(`${home}/cover`,403,upload(),2)
+  assert.equal((await group()).filter(m=>m.online).length,0)
+  await request(`${home}/cover`,201,upload())
+  const shared=(await card(0)).cover
+  assert.equal((await card(1)).cover,shared)
+  await request(`${home}/cover`,201,upload(),1)
+  const personal=(await card(1)).cover
+  assert.notEqual(shared,personal)
+  assert.equal((await card(0)).cover,shared)
+  await request(`${home}/cover/${personal}`,404)
+  await request(`${home}/cover/remove`,201,{},1)
+  assert.equal((await card(1)).cover,shared)
+  await request(`${home}/cover/remove`,201,{})
+  assert.equal((await card(1)).cover,null)
   const initial=await request(base,200)
+  assert.deepEqual((await group()).filter(m=>m.online).map(m=>m.id),[owner])
+  await db.query("UPDATE campaign_presence SET seen_at=now()-interval '31 seconds' WHERE campaign_id=$1",[campaign])
+  assert.equal((await group()).filter(m=>m.online).length,0)
   assert.equal(initial.user.ruler_color,'#e5be75')
   const colorPath='preferences/ruler-color'
   await request(colorPath,401,{color:'#112233'},null)
