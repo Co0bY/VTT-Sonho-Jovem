@@ -14,7 +14,15 @@ export type Token = TokenProperties & { display_bars?: Pick<TokenBar, 'value' | 
 export type CharacterFolder = {id:string;name:string}
 export type SceneFolder = {id:string;name:string}
 export type MapPing = { id: string; x: number; y: number; color: string }
+export type LowerFloor = Pick<Scene, 'id' | 'floor_number' | 'background_url' | 'background_transform' | 'barriers' | 'fog'> & {
+  tokens: Token[]; objects: SceneObject[]
+}
 export type Scene = {
+  root_id: string
+  stairs: { col:number; row:number; destination:number }[]
+  floor_number: number
+  levels: number[]
+  below: LowerFloor[]
   pings: MapPing[]
   undoBarrier?: string
   barriers: Barrier[]

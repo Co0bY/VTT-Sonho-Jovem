@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { minimumTokenSize, rotationAngle, tokenBounds, hexGridSegments, hexPosition, imagePoint, imageContains, resizeImage, toWorld, zoomAt, tokenPosition, distance, measureRuler, movementRuler } from '../src/tabletop/geometry.ts'
+import { squareAt, minimumTokenSize, rotationAngle, tokenBounds, hexGridSegments, hexPosition, imagePoint, imageContains, resizeImage, toWorld, zoomAt, tokenPosition, distance, measureRuler, movementRuler } from '../src/tabletop/geometry.ts'
 test('zoom preserves world point beneath cursor and clamps zoom', () => {
   const camera = {x:100,y:-50,scale:0.8}, cursor={x:333,y:222}
   const before = toWorld(cursor,camera)
@@ -169,4 +169,10 @@ test('movimento livre usa a distância real e sem grid omite as células',()=>{
   const start={x:32,y:32}, end={x:224,y:288}
   assert.deepEqual(movementRuler(start,end,{...movementScene,grid_type:'none'}),{cells:[],value:7.5})
   assert.equal(movementRuler(start,end,{...movementScene,snap:false}).value,7.5)
+})
+
+test('escadas usam o quadrado do centro do token, mesmo sem encaixe', () => {
+  assert.deepEqual(squareAt({x:63.99,y:96},64), {col:0,row:1})
+  assert.deepEqual(squareAt({x:64,y:96},64), {col:1,row:1})
+  assert.deepEqual(squareAt({x:64,y:96},48), {col:1,row:2})
 })
