@@ -183,6 +183,13 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
         ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS floor_number smallint NOT NULL DEFAULT 1
           CHECK (floor_number BETWEEN 1 AND 10 AND (floor_parent IS NULL) = (floor_number=1));
         CREATE UNIQUE INDEX IF NOT EXISTS scene_floor_unique ON tabletop_scenes(floor_parent,floor_number);
+        CREATE TABLE IF NOT EXISTS tabletop_stairs (
+          scene_id uuid REFERENCES tabletop_scenes(id) ON DELETE CASCADE,
+          destination uuid NOT NULL REFERENCES tabletop_scenes(id) ON DELETE CASCADE,
+          col integer CHECK(col>=0), row_index integer CHECK(row_index>=0),
+          PRIMARY KEY(scene_id,col,row_index),
+          CHECK(scene_id<>destination)
+        );
         CREATE TABLE IF NOT EXISTS tabletop_floor_views (
           root_id uuid REFERENCES tabletop_scenes(id) ON DELETE CASCADE,
           user_id uuid REFERENCES users(id) ON DELETE CASCADE,
@@ -251,6 +258,8 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
           IF NOT FOUND THEN RETURN NULL; END IF;
           rect:=scene.background_transform;
           IF EXISTS(SELECT 1 FROM tabletop_tokens WHERE scene_id=scene.id AND (x<0 OR y<0 OR x>scene.width OR y>scene.height OR (width IS NOT NULL AND (x-width/2<0 OR y-height/2<0 OR x+width/2>scene.width OR y+height/2>scene.height))))
+            OR EXISTS(SELECT 1 FROM tabletop_stairs WHERE scene_id=scene.id AND
+              (scene.grid_type<>'square' OR (col+1)*scene.cell_size>scene.width OR (row_index+1)*scene.cell_size>scene.height))
             OR EXISTS(
               SELECT 1 FROM jsonb_array_elements(scene.barriers) b,
                 LATERAL jsonb_array_elements(b->'points') p

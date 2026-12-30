@@ -33,6 +33,7 @@ export class Scenes {
     const result = await this.db.pool.query<SceneRow & { occupied: boolean; chosen: boolean }>(`
       SELECT s.*, v.floor_number=s.floor_number AS chosen,
         (s.background_file IS NOT NULL OR jsonb_array_length(s.barriers)>0
+          OR EXISTS(SELECT 1 FROM tabletop_stairs WHERE scene_id=s.id)
           OR EXISTS(SELECT 1 FROM tabletop_objects o WHERE o.scene_id=s.id AND ($3 OR o.layer<>'mestre'))
           OR EXISTS(SELECT 1 FROM tabletop_tokens t WHERE t.scene_id=s.id AND
             ($3 OR (t.layer<>'mestre' AND (NOT s.battle_fog OR t.owner_id=$2))))) AS occupied
@@ -46,10 +47,8 @@ export class Scenes {
       below: levels.filter(level => level.floor_number < scene.floor_number) }
   }
 
-  async selectFloor(root: SceneRow, userId: string, master: boolean, levels: number[], value: unknown) {
-    const floor = integer(value, 1, 10, 'Andar')
-    if (!master && !levels.includes(floor)) throw new NotFoundException('Andar indisponível.')
-    if (master && floor > 1) {
+  private async ensureFloor(root: SceneRow, floor: number) {
+    if (floor > 1) {
       await this.db.pool.query(`INSERT INTO tabletop_scenes
         (id,campaign_id,name,floor_parent,floor_number,width,height,cell_size,grid_type,grid_visible,grid_color,
          grid_opacity,snap,distance_per_cell,distance_unit,battle_fog,ambient_light)
@@ -58,6 +57,36 @@ export class Scenes {
         FROM tabletop_scenes WHERE id=$3 FOR SHARE
         ON CONFLICT (floor_parent,floor_number) DO NOTHING`, [randomUUID(),floor,root.id])
     }
+  }
+
+  async setStair(root: SceneRow, scene: SceneRow, body: Record<string, unknown>) {
+    if (scene.grid_type !== 'square') throw new BadRequestException('Use uma grade quadrada.')
+    const col = integer(body.col, 0, Math.floor(scene.width / scene.cell_size)-1, 'Coluna')
+    const row = integer(body.row, 0, Math.floor(scene.height / scene.cell_size)-1, 'Linha')
+    if (body.remove === true) {
+      await this.db.pool.query(`DELETE FROM tabletop_stairs WHERE (scene_id=$1 OR destination=$1)
+        AND col=$2 AND row_index=$3`, [scene.id,col,row])
+    } else {
+      const upper = scene.floor_number + 1
+      if (upper > 10) throw new BadRequestException('Crie a escada no andar inferior.')
+      await this.ensureFloor(root,upper)
+      try {
+        await this.db.pool.query(`INSERT INTO tabletop_stairs(scene_id,destination,col,row_index)
+          SELECT ends.a,ends.b,$4,$5 FROM tabletop_scenes s
+          CROSS JOIN LATERAL (VALUES ($1::uuid,s.id),(s.id,$1::uuid)) ends(a,b)
+          WHERE s.floor_parent=$2 AND s.floor_number=$3`, [scene.id,root.id,upper,col,row])
+      } catch (error) {
+        if ((error as {code?:string}).code === '23505') throw new ConflictException('Já existe uma escada nesse quadrado em um dos andares.')
+        throw error
+      }
+    }
+    return { ok: true }
+  }
+
+  async selectFloor(root: SceneRow, userId: string, master: boolean, levels: number[], value: unknown) {
+    const floor = integer(value, 1, 10, 'Andar')
+    if (!master && !levels.includes(floor)) throw new NotFoundException('Andar indisponível.')
+    if (master) await this.ensureFloor(root, floor)
     await this.db.pool.query(`INSERT INTO tabletop_floor_views(root_id,user_id,floor_number) VALUES ($1,$2,$3)
       ON CONFLICT (root_id,user_id) DO UPDATE SET floor_number=excluded.floor_number`,[root.id,userId,floor])
     return { ok: true }
