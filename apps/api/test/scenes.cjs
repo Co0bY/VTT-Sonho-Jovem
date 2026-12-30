@@ -48,6 +48,17 @@ async function main(){
   assert.deepEqual((await group()).filter(m=>m.online).map(m=>m.id),[owner])
   await db.query("UPDATE campaign_presence SET seen_at=now()-interval '31 seconds' WHERE campaign_id=$1",[campaign])
   assert.equal((await group()).filter(m=>m.online).length,0)
+  const messages=`${base}/messages`
+  const selfRoll=await request(messages,201,{content:'/roll 4dF',audience:'self'},1)
+  const gmRoll=await request(messages,201,{content:'/roll 2d100',audience:'gm'},1)
+  const ownerOnly=await request(messages,201,{content:'/roll 1d6!',audience:'gm'})
+  await request(messages,400,{content:'/roll 1d6',audience:'other'},1)
+  await request(messages,400,{content:'Mensagem',audience:'self'},1)
+  const ids=async(path,actor)=>(await request(path,200,undefined,actor)).messages.map(m=>m.id)
+  for (const path of [base,base+'?after=0',messages+'?before='+(Number(ownerOnly.id)+1)]) {
+    assert.deepEqual(await ids(path,0),[gmRoll.id,ownerOnly.id])
+    assert.deepEqual(await ids(path,1),[selfRoll.id,gmRoll.id])
+  }
   assert.equal(initial.user.ruler_color,'#e5be75')
   const colorPath='preferences/ruler-color'
   await request(colorPath,401,{color:'#112233'},null)

@@ -87,6 +87,8 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
           roll jsonb,
           created_at timestamptz NOT NULL DEFAULT now()
         );
+        ALTER TABLE tabletop_messages ADD COLUMN IF NOT EXISTS audience text NOT NULL DEFAULT 'all'
+          CHECK(audience IN ('all','gm','self'));
         CREATE INDEX IF NOT EXISTS tabletop_messages_campaign_idx ON tabletop_messages(campaign_id, id DESC);
         CREATE INDEX IF NOT EXISTS tabletop_tokens_campaign_idx ON tabletop_tokens(campaign_id);
       `)

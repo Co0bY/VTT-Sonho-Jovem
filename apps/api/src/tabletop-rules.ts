@@ -16,14 +16,36 @@ export function position(x: unknown, y: unknown, cell: number, snap: boolean, wi
   const marginX=Math.max(cell/2,(size?.width??0)/2),marginY=Math.max(cell/2,(size?.height??0)/2)
   return {x:Math.max(marginX,Math.min(width-marginX,hex?.x??align(px,width))),y:Math.max(marginY,Math.min(height-marginY,hex?.y??align(py,height)))}
 }
-export function rollDice(expression: string) {
-  const match = /^(\d{1,2})d(\d{1,4})([+-]\d{1,4})?$/i.exec(expression.replace(/\s/g, ''))
-  if (!match) throw new BadRequestException('Use /roll XdY, por exemplo /roll 2d6+3.')
+export function rollDice(expression: string, draw = (sides: number) => randomInt(1, sides + 1)) {
+  const match = /^(\d{1,2})d(\d{1,4}|f)(!!|!p|!)?(s)?([+-]\d{1,4})?$/i.exec(expression.replace(/\s/g, ''))
+  if (!match) throw new BadRequestException('Use /roll 2d6+3, /roll 1d20! ou /roll 4dF.')
   const count = integer(Number(match[1]), 1, 50, 'Quantidade de dados')
-  const sides = integer(Number(match[2]), 2, 1000, 'Faces do dado')
-  const modifier = Number(match[3] || 0)
-  const rolls = Array.from({ length: count }, () => randomInt(1, sides + 1))
-  return { expression: `${count}d${sides}${modifier ? (modifier > 0 ? '+' : '') + modifier : ''}`, rolls, modifier, total: rolls.reduce((sum, n) => sum + n, modifier) }
+  const fudge = match[2].toLowerCase() === 'f'
+  const sides = fudge ? 3 : integer(Number(match[2]), 2, 1000, 'Faces do dado')
+  const mode = match[3]?.toLowerCase() ?? ''
+  if (fudge && mode) throw new BadRequestException('Fudge não usa explosões.')
+  const modifier = Number(match[5] || 0)
+  const rolls: number[] = []
+  const faces: number[] = []
+  for (let i=0; i<count; i++) {
+    let extra = false
+    do {
+      if (faces.length >= 200) throw new BadRequestException('Limite de 200 resultados por rolagem atingido.')
+      const face = draw(sides)
+      faces.push(face)
+      const value = fudge ? face - 2 : face - (extra && mode === '!p' ? 1 : 0)
+      if (extra && mode === '!!') rolls[rolls.length-1] += value
+      else rolls.push(value)
+      extra = !!mode && face === sides
+    } while (extra)
+  }
+  if (match[4]) rolls.sort((a,b) => a-b)
+  const notation = `${count}d${fudge ? 'F' : sides}${mode}${match[4] ? 's' : ''}`
+  return {
+    expression: notation + (modifier > 0 ? '+' : '') + (modifier || ''),
+    rolls, modifier, total: rolls.reduce((sum,n)=>sum+n,modifier),
+    ...(mode ? {faces} : {}),
+  }
 }
 
 const reductions = ['maior','menor','somar','subtrair','multiplicar','dividir'] as const

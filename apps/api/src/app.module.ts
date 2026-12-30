@@ -71,6 +71,9 @@ class Accounts {
 const stairJoin = `LEFT JOIN tabletop_stairs stair ON stair.scene_id=t.scene_id AND t.layer='geral'
   AND stair.col=floor(t.x::float8 / grid.cell_size) AND stair.row_index=floor(t.y::float8 / grid.cell_size)`
 
+// Keep visibility identical in initial history, pagination and incremental updates.
+const visibleMessage = `(m.audience='all' OR m.user_id=$3 OR (m.audience='gm' AND $4::boolean))`
+
 @Controller()
 class ApiController {
   private readonly pings = new MapPings()
@@ -305,12 +308,12 @@ class ApiController {
     return value
   }
 
-  private async chatPage(id: string, before: string | null = null) {
+  private async chatPage(id: string, viewer: string, master: boolean, before: string | null = null) {
     const { rows } = await this.db.pool.query(`
-      SELECT m.id::text,m.content,m.roll,m.created_at,u.name AS author,u.id AS user_id
+      SELECT m.id::text,m.content,m.roll,m.audience,m.created_at,u.name AS author,u.id AS user_id
       FROM tabletop_messages m JOIN users u ON u.id=m.user_id
-      WHERE m.campaign_id=$1 AND ($2::bigint IS NULL OR m.id<$2)
-      ORDER BY m.id DESC LIMIT 51`, [id, before])
+      WHERE m.campaign_id=$1 AND ${visibleMessage} AND ($2::bigint IS NULL OR m.id<$2)
+      ORDER BY m.id DESC LIMIT 51`, [id, before, viewer, master])
     return { messages: rows.slice(0, 50).reverse(), hasOlderMessages: rows.length > 50 }
   }
 
@@ -319,8 +322,8 @@ class ApiController {
     @Res({ passthrough: true }) res: Response,
   ) {
     res.setHeader('Cache-Control', 'no-store')
-    await this.tableAccess(id, req)
-    return this.chatPage(id, this.messageCursor(before))
+    const {user,master} = await this.campaignAccess(id, req)
+    return this.chatPage(id, user.id, master, this.messageCursor(before))
   }
 
   @Post('campaigns/:id/tabletop/stairs')
@@ -407,10 +410,10 @@ class ApiController {
         JOIN tabletop_scenes grid ON grid.id=t.scene_id ${stairJoin}
         WHERE t.campaign_id=$1 AND (t.scene_id=ANY($2::uuid[]) OR stair.destination=ANY($2::uuid[])) AND ($3::boolean OR t.layer<>'mestre')
         ORDER BY t.created_at,t.id`, [id,floorIds,access.master]),
-      cursor === null ? this.chatPage(id) : this.db.pool.query(`
-        SELECT m.id::text,m.content,m.roll,m.created_at,u.name AS author,u.id AS user_id
+      cursor === null ? this.chatPage(id,access.user.id,access.master) : this.db.pool.query(`
+        SELECT m.id::text,m.content,m.roll,m.audience,m.created_at,u.name AS author,u.id AS user_id
         FROM tabletop_messages m JOIN users u ON u.id=m.user_id
-        WHERE m.campaign_id=$1 AND m.id>$2 ORDER BY m.id`, [id, cursor])
+        WHERE m.campaign_id=$1 AND ${visibleMessage} AND m.id>$2 ORDER BY m.id`, [id,cursor,access.user.id,access.master])
         .then(({ rows }) => ({ messages: rows })),
       this.group(id,access.campaign.owner_id,access.user.id),
       this.db.pool.query("SELECT scene_id,id,name,layer,x,y,width,height,rotation FROM tabletop_objects WHERE campaign_id=$1 AND scene_id=ANY($2::uuid[]) AND ($3::boolean OR layer<>'mestre') ORDER BY created_at,id",[id,floorIds,access.master]),
@@ -787,13 +790,17 @@ class ApiController {
     const command = literal===true ? null : /^\/(?:roll|r)\s+(.+)$/i.exec(content)
     if (literal!==true && content.startsWith('/') && !command) throw new BadRequestException('Comando desconhecido. Use /roll 1d20 ou envie uma mensagem.')
     const roll = dice!==undefined ? rollDiceGroups(dice) : command ? rollDice(command[1]) : null
+    const {audience='all'} = body as {audience?:unknown}
+    if (audience !== 'all' && (!roll || (audience !== 'gm' && audience !== 'self'))) {
+      throw new BadRequestException('Destino de rolagem inválido.')
+    }
     const caption = roll && Object.hasOwn(body as object, 'caption') ? field(body, 'caption', 1, 2000) : content
     // Keep message IDs in commit order within a campaign so polling cannot skip a concurrent insert.
     const { rows } = await this.db.pool.query(`
       WITH campaign AS MATERIALIZED (SELECT id FROM campaigns WHERE id=$1 FOR NO KEY UPDATE)
-      INSERT INTO tabletop_messages(campaign_id,user_id,content,roll)
-      SELECT id,$2,$3,$4 FROM campaign RETURNING id::text, roll`,
-    [id, access.user.id, caption, roll ? JSON.stringify(roll) : null])
+      INSERT INTO tabletop_messages(campaign_id,user_id,content,roll,audience)
+      SELECT id,$2,$3,$4,$5 FROM campaign RETURNING id::text, roll`,
+    [id, access.user.id, caption, roll ? JSON.stringify(roll) : null, audience])
     if (!rows.length) throw new NotFoundException('Mesa não encontrada.')
     return rows[0]
   }
