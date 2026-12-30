@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GroupList from '../components/GroupList.vue'
+import ImagePicker from '../components/ImagePicker.vue'
 import FilterSelect from '../components/FilterSelect.vue'
 import { selectOptions } from '../tabletop/select-options'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -8,6 +10,7 @@ import { newDiceBatches } from '../tabletop/dice-visuals'
 import { createDiceSound } from '../tabletop/dice-sound'
 import BarrierTools from '../components/BarrierTools.vue'
 import type { WallAction, WallOptions } from '../tabletop/barriers'
+import FloorPicker from '../components/FloorPicker.vue'
 import TabletopBoard from '../components/TabletopBoard.vue'
 import ScenesMenu from '../components/ScenesMenu.vue'
 import { macroMessage, reductions, type MacroAction, type MacroMessage } from '../tabletop/sheet-macros'
@@ -18,7 +21,7 @@ import CharactersPanel from '../components/CharactersPanel.vue'
 import TokenPropertiesDialog from '../components/TokenPropertiesDialog.vue'
 import ImageTransformDialog from '../components/ImageTransformDialog.vue'
 import type { MapPing, ChatPage, Tabletop, Tool, Token, TokenPropertiesUpdate, Scene, Layer, Rect, Character, CharacterCard, Message } from '../tabletop/types'
-import type { Point } from '../tabletop/geometry'
+import { squareAt, type Point } from '../tabletop/geometry'
 const route = useRoute()
 const id = String(route.params.id)
 const endpoint = `campaigns/${encodeURIComponent(id)}/tabletop`
@@ -35,6 +38,7 @@ const compactCharacters=ref(false)
 const characterDialog=ref(false),characterTarget=ref<Character|null>(null)
 const characterEditor = ref<InstanceType<typeof CharacterDialog>>()
 
+const placingStairs = ref(false)
 const editingLayer=ref<Layer>('geral'),objectName=ref(''),objectFile=ref<File>(),objectInput=ref<HTMLInputElement>()
 const transformTarget=ref<{id:string;name:string;rect:Rect;layer:Layer}|null>(null)
 const master = computed(() => state.value?.role === 'mestre')
@@ -233,7 +237,7 @@ async function action(work: () => Promise<void>) {
 }
 async function moveToken(tokenId: string, point: Point) {
   await action(async () => {
-    const token = await api<Token>(`${endpoint}/tokens/${tokenId}/move`, { x: Math.round(point.x), y: Math.round(point.y) })
+    const token = await api<Token>(`${endpoint}/tokens/${tokenId}/move`, { sceneId: state.value?.scene.id, x: Math.round(point.x), y: Math.round(point.y) })
     if (state.value) state.value.tokens = state.value.tokens.map(t => t.id === tokenId ? {...t,...token} : t)
   })
 }
@@ -314,6 +318,49 @@ async function createScene(settings: object) {
   return ok ? created?.id : undefined
 }
 async function saveScene(sceneId: string, settings: object) { return action(async () => { await api(`${endpoint}/scenes/${sceneId}/settings`, settings) }) }
+watch([tool, editingLayer, () => state.value?.scene.id, () => state.value?.scene.grid_type], () => {
+  placingStairs.value = false
+}, { flush: 'sync' })
+
+function toggleStairs() {
+  tool.value = 'select'
+  selected.value = ''
+  placingStairs.value = !placingStairs.value
+}
+
+const stairDestination = computed(() => {
+  const table = state.value
+  if (!table) return
+  const { stairs, cell_size } = table.scene
+  const candidates = selected.value ? table.tokens.filter(t => t.id === selected.value) : table.tokens
+  for (const token of candidates) {
+    if (token.layer !== 'geral' || (!master.value && token.owner_id !== table.user.id)) continue
+    const {col,row} = squareAt(token,cell_size)
+    const stair = stairs?.find(s => s.col === col && s.row === row)
+    if (stair) return stair.destination
+  }
+  return undefined
+})
+
+async function setStair(at: Point) {
+  const scene = state.value?.scene
+  if (!scene) return
+  const {col,row} = squareAt(at,scene.cell_size)
+  const remove = scene.stairs.some(s => s.col === col && s.row === row)
+  await action(async () => { await api(`${endpoint}/stairs`, {sceneId:scene.id,col,row,remove}) })
+}
+
+async function createFloor() {
+  const rootId = state.value?.scene.root_id
+  await action(async () => { await api(`${endpoint}/floor/create`, { rootId }) })
+}
+async function removeFloor(sceneId: string) {
+  await action(async () => { await api(`${endpoint}/floor/remove`, { sceneId }) })
+}
+async function chooseFloor(floor: number) {
+  const rootId = state.value?.scene.root_id
+  await action(async () => { await api(`${endpoint}/floor`, { rootId, floor }) })
+}
 async function activateScene(sceneId: string) { return action(async () => { await api(`${endpoint}/scenes/${sceneId}/activate`, {}); selected.value = '' }) }
 async function uploadBackground(sceneId: string, file: File) { return action(async () => { const data = new FormData();data.append('image',file);await api(`${endpoint}/scenes/${sceneId}/background`,data) }) }
 async function removeScene(sceneId:string){return action(async()=>{await api(`${endpoint}/scenes/${sceneId}/remove`,{})})}
@@ -357,7 +404,9 @@ onBeforeUnmount(() => {
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20M2 15h20M8 4v5m8-5v5m-4 0v6m-4 0v5m8-5v5"/></svg>
         </button><button v-if="master" title="Novo personagem" aria-label="Novo personagem" @click="openPanel('characters'); openCharacter()">+</button><button title="Configurar cenário" aria-label="Configurar cenário" @click="openPanel('settings')">▦</button><button title="Centralizar cenário" aria-label="Centralizar cenário" @click="board?.center()"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M7 12h10m-5-5v10" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button></div><span class="tools-bottom">SJ</span></nav>
         <section class="table-scene" aria-label="Área de jogo"><div v-if="master" class="layer-picker"><label for="active-layer">Camada de edição</label><FilterSelect id="active-layer" aria-label="Camada de edição" v-model="editingLayer" :options="editingLayers" compact /></div><div class="scene-caption"><span class="scene-dot"></span> {{ state.scene.name }} <span class="scene-dimensions">{{ Math.ceil(state.scene.width / state.scene.cell_size) }} × {{ Math.ceil(state.scene.height / state.scene.cell_size) }} células · {{ state.scene.snap && state.scene.grid_type !== 'none' ? 'Encaixe ativo' : 'Movimento livre' }}</span></div>
-          <TabletopBoard @ping="sendPing" :ruler-color="state.user.ruler_color" :wall-options="wallOptions" :wall-id="wallId" @pick-wall="pickWall" @wall="changeWall" :key="state.scene.id" ref="board" :scene="state.scene" :tokens="state.tokens" :objects="state.objects" :layer="master ? editingLayer : 'geral'" :user-id="state.user.id" :master="master" :tool="tool" :selected="selected" :locked="busy" @move="moveToken" @resize="resizeToken" @rotate="rotateToken" @select="selected = $event" @properties="openTokenProperties" @zoom="zoom = $event" @transform="transformImage" @edit="editImage" @remove="removeSelected" @place="placeCharacter" />
+          <FloorPicker @create="createFloor" @remove="removeFloor" :placing="placingStairs" @toggle-stairs="toggleStairs" :destination="stairDestination" :scene="state.scene" :editing="master && editingLayer === 'fundo'" :busy="busy"
+            @choose="chooseFloor" @upload="uploadBackground(state.scene.id, $event)" />
+          <TabletopBoard :placing-stairs="placingStairs" @stair="setStair" @ping="sendPing" :ruler-color="state.user.ruler_color" :wall-options="wallOptions" :wall-id="wallId" @pick-wall="pickWall" @wall="changeWall" :key="state.scene.root_id" ref="board" :scene="state.scene" :tokens="state.tokens" :objects="state.objects" :layer="master ? editingLayer : 'geral'" :user-id="state.user.id" :master="master" :tool="tool" :selected="selected" :locked="busy" @move="moveToken" @resize="resizeToken" @rotate="rotateToken" @select="selected = $event" @properties="openTokenProperties" @zoom="zoom = $event" @transform="transformImage" @edit="editImage" @remove="removeSelected" @place="placeCharacter" />
           <div v-if="selectedToken" class="selection-info">
             <span aria-hidden="true" :style="{ background: selectedToken.color }"></span>
             <strong>{{ selectedToken.name }}</strong>
@@ -382,8 +431,8 @@ onBeforeUnmount(() => {
           </template><template v-else><div class="dice-values"><b v-for="(value, index) in message.roll.rolls" :key="index">{{ value }}</b><span v-if="message.roll.modifier">{{ message.roll.modifier > 0 ? '+' : '' }}{{ message.roll.modifier }}</span></div><footer><span>RESULTADO</span><strong>{{ message.roll.total }}</strong></footer></template></div></article></div><div class="chat-composer"><div class="quick-dice"><button v-for="sides in [4,6,8,10,12,20]" :key="sides" :disabled="busy" @click="send(`/roll 1d${sides}`)">d{{ sides }}</button></div><form @submit.prevent="send()"><label class="sr-only" for="table-message">Mensagem ou comando de dados</label><textarea id="table-message" v-model="draft" rows="3" maxlength="2000" placeholder="Sua mensagem ou /roll 2d6+3" @keydown.enter.exact.prevent="send()"></textarea><div><span>Como <strong>{{ state.user.name }}</strong></span><button class="primary" :disabled="busy || !draft.trim()">Enviar ↗</button></div></form><small>Enter envia · Shift + Enter quebra linha</small></div></template>
           <CharactersPanel v-else-if="panel === 'characters'" :characters="state.characters" :folders="state.character_folders" :user-id="state.user.id"
             v-model:compact="compactCharacters" :create-folder="createCharacterFolder" :remove-folder="removeCharacterFolder" :move-folder="moveCharacterFolder" :tokens="state.tokens" :members="state.members" :master="master" :busy="busy" :selected="selected" @view="viewCard" @create="openCharacter()" @edit="openCharacter" @place="placeCharacter" @select="selectCharacterToken" @remove="removeToken" @layer="setTokenLayer" />
-          <section v-else-if="panel === 'members'" class="panel-content"><div class="panel-heading"><h2>Grupo da campanha</h2><span>{{ state.members.length }} PARTICIPANTES</span></div><p class="panel-help">Pessoas com acesso à mesa. Para convidar mais jogadores, use a opção de convite na dashboard.</p><ul class="member-list"><li v-for="member in state.members" :key="member.id"><span>{{ member.name.slice(0, 1).toUpperCase() }}</span><div><strong>{{ member.name }}{{ member.id === state.user.id ? ' (você)' : '' }}</strong><small>{{ member.role === 'mestre' ? 'Mestre da mesa' : 'Jogador' }}</small></div></li></ul></section>
-          <ScenesMenu v-else-if="panel === 'settings'" :error="error" :remove="removeScene" :scenes="state.scenes" :folders="state.folders" :save-folder="saveFolder" :remove-folder="removeFolder" :move-folder="moveSceneFolder" :active-id="state.scene.id" :master="master" :busy="busy" :create="createScene" :save="saveScene" :activate="activateScene" :upload="uploadBackground" />          <section v-else class="panel-content"><div class="panel-heading"><h2>Camadas do cenário</h2><span>{{ master ? editingLayer.toUpperCase() : 'GERAL' }}</span></div><p class="panel-help">Fundo: mapa e composição. Mestre: conteúdo oculto dos jogadores. Geral: tokens e objetos visíveis ao grupo.</p><template v-if="master"><p class="panel-help">Escolha a camada acima do tabuleiro. Selecione uma imagem e arraste os cantos para redimensionar ou a alça circular para girar. Os cantos mantêm a proporção em passos do grid; Alt permite tamanho livre. Duplo clique abre as medidas e a exclusão. Del exclui a seleção.</p><form @submit.prevent="addImage"><label>Nome do objeto<input v-model="objectName" required maxlength="100" placeholder="Ex.: árvore, ponte, pista secreta"></label><label>Imagem do objeto<input ref="objectInput" type="file" accept="image/png,image/jpeg,image/webp" required @change="objectFile = ($event.target as HTMLInputElement).files?.[0]"></label><p class="panel-help">Até 10 MB. Será adicionado à camada {{ editingLayer }}.</p><button class="primary full" :disabled="busy || !objectFile">Adicionar imagem à camada</button></form></template><ul class="layer-object-list"><li v-for="object in state.objects.filter(object => !master || object.layer === editingLayer)" :key="object.id"><img :src="object.image_url" alt=""><div><strong>{{ object.name }}</strong><small>{{ object.layer }}</small></div><button v-if="master" class="text-button" @click="editImage(object.id, object)">Redimensionar</button></li></ul></section>
+          <section v-else-if="panel === 'members'" class="panel-content"><div class="panel-heading"><h2>Grupo da campanha</h2><span>{{ state.members.length }} PARTICIPANTES</span></div><p class="panel-help">Pessoas com acesso à mesa. Para convidar mais jogadores, use a opção de convite na dashboard.</p><GroupList :members="state.members" :user-id="state.user.id" /></section>
+          <ScenesMenu v-else-if="panel === 'settings'" :error="error" :remove="removeScene" :scenes="state.scenes" :folders="state.folders" :save-folder="saveFolder" :remove-folder="removeFolder" :move-folder="moveSceneFolder" :active-id="state.scene.root_id" :master="master" :busy="busy" :create="createScene" :save="saveScene" :activate="activateScene" :upload="uploadBackground" />          <section v-else class="panel-content"><div class="panel-heading"><h2>Camadas do cenário</h2><span>{{ master ? editingLayer.toUpperCase() : 'GERAL' }}</span></div><p class="panel-help">Fundo: mapa e composição. Mestre: conteúdo oculto dos jogadores. Geral: tokens e objetos visíveis ao grupo.</p><template v-if="master"><p class="panel-help">Escolha a camada acima do tabuleiro. Selecione uma imagem e arraste os cantos para redimensionar ou a alça circular para girar. Os cantos mantêm a proporção em passos do grid; Alt permite tamanho livre. Duplo clique abre as medidas e a exclusão. Del exclui a seleção.</p><form @submit.prevent="addImage"><label>Nome do objeto<input v-model="objectName" required maxlength="100" placeholder="Ex.: árvore, ponte, pista secreta"></label><label>Imagem do objeto<ImagePicker :filename="objectFile?.name"><input ref="objectInput" type="file" aria-label="Imagem do objeto" accept="image/png,image/jpeg,image/webp" required @change="objectFile = ($event.target as HTMLInputElement).files?.[0]"></ImagePicker></label><p class="panel-help">Até 10 MB. Será adicionado à camada {{ editingLayer }}.</p><button class="primary full" :disabled="busy || !objectFile">Adicionar imagem à camada</button></form></template><ul class="layer-object-list"><li v-for="object in state.objects.filter(object => !master || object.layer === editingLayer)" :key="object.id"><img :src="object.image_url" alt=""><div><strong>{{ object.name }}</strong><small>{{ object.layer }}</small></div><button v-if="master" class="text-button" @click="editImage(object.id, object)">Redimensionar</button></li></ul></section>
 
         </aside>
       </div><footer class="table-status"><span><i></i>{{ busy ? 'Salvando…' : error || networkError ? 'Falha de atualização' : 'Alterações salvas no servidor' }}</span><span>Protótipo · atualização a cada 2 s <b>✦ SONHO JOVEM</b></span></footer>

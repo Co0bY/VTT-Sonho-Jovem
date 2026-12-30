@@ -185,7 +185,7 @@ async function save() {
                 </label>
                 <label>Cor<input v-model="aura.color" type="color" :aria-label="`Cor da aura ${index+1}`"></label>
                 <label>Opacidade · {{ aura.opacity }}%
-                  <input v-model.number="aura.opacity" type="range" min="0" max="100" :aria-label="`Opacidade da aura ${index+1}`">
+                  <input v-model.number="aura.opacity" type="range" :style="{ '--fill': aura.opacity + '%' }" min="0" max="100" :aria-label="`Opacidade da aura ${index+1}`">
                 </label>
               </div>
             </fieldset>
@@ -207,7 +207,7 @@ async function save() {
               <span v-else :style="{ background:token.color, opacity:settings.image.opacity/100 }">{{ token.name.slice(0,1).toUpperCase() }}</span>
             </div>
             <label>Opacidade da imagem · {{ settings.image.opacity }}%
-              <input v-model.number="settings.image.opacity" type="range" min="0" max="100" aria-label="Opacidade da imagem" :disabled="busy">
+              <input v-model.number="settings.image.opacity" type="range" :style="{ '--fill': settings.image.opacity + '%' }" min="0" max="100" aria-label="Opacidade da imagem" :disabled="busy">
             </label>
             <label class="table-checkbox">
               <input v-model="settings.image.mirrored" type="checkbox" :disabled="busy"> Espelhar horizontalmente
