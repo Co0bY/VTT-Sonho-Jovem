@@ -1,14 +1,19 @@
 import type { Message } from './types'
 
-export type VisualDie = { sides: number; value: number }
+export type VisualDie = { fudge?: boolean; sides: number; value: number }
 
 export function diceInRoll(roll: Message['roll']): VisualDie[] {
   if (!roll) return []
   const groups = 'groups' in roll ? roll.groups : [roll]
-  return groups.flatMap(({ expression, rolls }) => {
+  return groups.flatMap((group): VisualDie[] => {
+    const { expression, rolls } = group
+    if (/^\d+dF/i.test(expression)) {
+      return rolls.map(value => ({sides:6, value:value+2, fudge:true}))
+    }
+    const faces = 'faces' in group && group.faces ? group.faces : rolls
     const sides = Number(/\d+d(\d+)/i.exec(expression)?.[1])
     return Number.isInteger(sides) && sides >= 2
-      ? rolls.filter(value => Number.isInteger(value) && value >= 1 && value <= sides).map(value => ({ sides, value }))
+      ? faces.filter(value => Number.isInteger(value) && value >= 1 && value <= sides).map(value => ({ sides, value }))
       : []
   })
 }
@@ -130,6 +135,6 @@ export function drawDie(context:CanvasRenderingContext2D,die:VisualDie,x:number,
     context.font=`700 ${Math.max(8,radius*(label>=100?.54:.68)*Math.sqrt(nz))}px system-ui`
     context.textAlign='center'
     context.textBaseline='middle'
-    context.fillText(String(label),tx,ty)
+    context.fillText(die.fudge ? ['−','0','+'][(label-1)%3]! : String(label),tx,ty)
   }
 }

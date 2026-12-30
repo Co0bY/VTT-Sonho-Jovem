@@ -48,6 +48,47 @@ async function screenshotHasColor(page,buffer,color,tolerance=0){
     return false
   },{bytes:[...buffer],color,tolerance})
 }
+async function checkLauncher() {
+  const guest=await contextFor(playerToken)
+  const page=await guest.newPage()
+  page.setDefaultTimeout(8000)
+  await page.goto(`http://127.0.0.1:9014/mesas/${campaignId}`)
+  const button=page.getByRole('button',{name:'Lançador de dados',exact:true})
+  await button.click()
+  const launcher=page.getByRole('region',{name:'Lançador de dados'})
+  await launcher.waitFor()
+  assert.equal(await launcher.locator('.die-row button').count(),48)
+  await launcher.getByText('Secreto',{exact:true}).click()
+  await launcher.getByRole('button',{name:'Rolar 4 Fudge'}).click()
+  await launcher.getByText(/Secreto · 4dF =/).waitFor()
+  await page.locator('.chat-message').filter({hasText:'SECRETO · ROLAGEM · 4dF'}).waitFor()
+  await launcher.getByText('GM',{exact:true}).click()
+  await launcher.getByRole('button',{name:'Rolar 2 D100',exact:true}).click()
+  await launcher.getByText(/GM · 2d100 =/).waitFor()
+  const masterMessages=(await snapshot()).messages
+  assert.equal(masterMessages.at(-1).roll.expression,'2d100')
+  assert.ok(!masterMessages.some(m=>m.audience==='self' && m.user_id===playerId))
+  await launcher.getByText('Todos',{exact:true}).click()
+  await launcher.getByText('!!',{exact:true}).click()
+  await launcher.getByText(/Avançado/).click()
+  await launcher.getByLabel('Bônus',{exact:true}).fill('-2')
+  await launcher.getByRole('button',{name:'Rolar dados',exact:true}).click()
+  await launcher.getByText(/Todos · 1d20!!-2 =/).waitFor()
+  assert.equal((await snapshot()).messages.at(-1).roll.expression,'1d20!!-2')
+  await page.keyboard.press('Escape')
+  await launcher.waitFor({state:'hidden'})
+  await page.setViewportSize({width:360,height:640})
+  await button.click()
+  await launcher.waitFor()
+  await launcher.getByRole('button',{name:'Ordenar resultados'}).click()
+  await launcher.getByRole('button',{name:'Rolar dados',exact:true}).click()
+  await launcher.getByText(/Todos · 1d20!!s-2 =/).waitFor()
+  assert.ok(await launcher.locator('output').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight))
+  assert.ok(await launcher.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth))
+  await guest.unrouteAll({behavior:'wait'})
+  await guest.close()
+}
+
 async function checkDashboard() {
   const owner=await contextFor(ownerToken), guest=await contextFor(playerToken)
   const table=await owner.newPage(), home=await guest.newPage()
@@ -241,6 +282,12 @@ async function main() {
   await db.query('INSERT INTO campaigns(id,owner_id,name,description,system) VALUES($1,$2,$3,$4,$5)',[campaignId,ownerId,'Crônicas do Crepúsculo','Uma aventura para testar o cenário, reunir o grupo e deixar os dados decidirem.','Sistema próprio'])
   await db.query('INSERT INTO campaign_members VALUES($1,$2)',[campaignId,playerId])
   browser=await chromium.launch({headless:true,args:['--no-sandbox','--enable-unsafe-swiftshader']})
+  if (process.argv.includes('--launcher')) {
+    await checkLauncher()
+    assert.deepEqual(errors,[])
+    console.log('PASS lançador lateral, Fudge, privacidade, rolagem avançada e mobile')
+    return
+  }
   await checkDashboard()
   if (process.argv.includes('--dashboard')) {
     assert.deepEqual(errors,[])
@@ -1151,6 +1198,7 @@ async function main() {
   assert.equal(await messages.count(),50)
   assert.ok(await chat.evaluate(el=>Math.abs(el.scrollHeight-el.clientHeight-el.scrollTop)<2))
 
+  await checkLauncher()
   await checkPlayerOpenings()
   await checkFloors()
   assert.deepEqual(errors,[])
