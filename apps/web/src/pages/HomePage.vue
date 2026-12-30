@@ -122,7 +122,3 @@ onMounted(async () => {
     </template>
   </q-page>
 </template>
-
-<style>
-@import url('../styles.css');
-</style>

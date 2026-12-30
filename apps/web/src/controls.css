@@ -1,0 +1,161 @@
+/* Shared by the dashboard, tabletop, teleported dialogs and detached sheets. */
+:root {
+  color-scheme: dark;
+  --violet: #bd98f4;
+  --ring: #dfc5ff;
+  --well: #16111e;
+  --edge: #58436c;
+  --ink: #f4eaff;
+  --track: #21192c;
+  --thumb: #8665a4;
+  accent-color: var(--violet);
+}
+::selection { color: white; background: #68438f }
+* { scrollbar-width: thin; scrollbar-color: var(--thumb) var(--track) }
+@supports selector(::-webkit-scrollbar) {
+  * { scrollbar-width: auto; scrollbar-color: auto }
+  ::-webkit-scrollbar { width: 10px; height: 10px }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: var(--track) }
+  ::-webkit-scrollbar-thumb {
+    border: 2px solid var(--track);
+    border-radius: 12px;
+    background: var(--thumb);
+  }
+  ::-webkit-scrollbar-thumb:hover { background: var(--violet) }
+}
+
+button {
+  appearance: none;
+  background: #362648;
+  color: var(--ink);
+  border: 1px solid #6c5088;
+  border-radius: 7px;
+  padding: 6px 10px;
+}
+button, input, textarea, summary, .primary {
+  transition: background-color .15s, border-color .15s, box-shadow .15s, color .15s, filter .15s;
+}
+body .primary {
+  background: linear-gradient(115deg, #c3a2f6, #ad86e5);
+  border-color: #d3b8ff;
+  box-shadow: inset 0 1px #fff3, 0 3px 10px #0d071733;
+}
+@media (hover: hover) {
+  button:enabled:hover, a.primary:hover { filter: brightness(1.14) }
+  .text-button:enabled:hover, summary:hover { color: #e5cdff }
+  button:enabled:hover { box-shadow: inset 0 0 0 1px #ddbcff35 }
+}
+button:enabled:active, a.primary:active { filter: brightness(.9) }
+body :is(input, textarea, button, summary):disabled { cursor: not-allowed; opacity: .58 }
+body :is(button, input, textarea, summary, a):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+body :is(input:not([type]), input[type=text], input[type=number], input[type=email],
+  input[type=password], input[type=search], textarea, input[type=file]):where(:not(.plain-control, .filter-select-input)) {
+  background-color: var(--well);
+  color: var(--ink);
+  border-color: var(--edge);
+  caret-color: var(--violet);
+  box-shadow: inset 0 2px 4px #0d081828;
+}
+body :is(input,textarea)::placeholder { color: #a799b6 }
+body :is(input, textarea):where(:not(.plain-control, .filter-select-input)):enabled:hover { border-color: #9275b1 }
+body :is(input, textarea):where(:not(.plain-control, .filter-select-input)):focus {
+  border-color: var(--violet);
+  box-shadow: 0 0 0 3px #b484f326;
+}
+input[type=number] { appearance: textfield; font-variant-numeric: tabular-nums }
+input::-webkit-inner-spin-button, input::-webkit-outer-spin-button { appearance: none; margin: 0 }
+body input[type=file] { padding: 6px; overflow: hidden; text-overflow: ellipsis; cursor: pointer }
+input::file-selector-button {
+  font: inherit;
+  font-weight: 600;
+  color: #ecdaff;
+  background: #422e58;
+  border: 1px solid #755496;
+  border-radius: 6px;
+  padding: 7px 9px;
+  margin-right: 8px;
+  cursor: pointer;
+}
+input:enabled::file-selector-button:hover { background: #5b4079 }
+input[type=color] { appearance: none; padding: 4px; cursor: pointer; border-radius: 8px }
+input[type=color]::-webkit-color-swatch-wrapper { padding: 0 }
+input[type=color]::-webkit-color-swatch { border: 1px solid #ffffff45; border-radius: 4px }
+input[type=color]::-moz-color-swatch { border: 1px solid #ffffff45; border-radius: 4px }
+
+/* Retain native keyboard, label and form behavior. */
+body input:is([type=checkbox], [type=radio]) {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  vertical-align: middle;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  min-width: 14px;
+  min-height: 14px;
+  padding: 0;
+  margin: 0;
+  border: 1px solid #987cb6;
+  border-radius: 5px;
+  background: var(--well);
+  cursor: pointer;
+}
+body input[type=radio] { border-radius: 50% }
+body input:is([type=checkbox],[type=radio]):checked {
+  background: var(--violet);
+  border-color: #e4cbff;
+  box-shadow: 0 1px 5px #1705274d;
+}
+body input:is([type=checkbox],[type=radio]):checked::before {
+  content: '';
+  width: 10px;
+  height: 6px;
+  border-left: 2px solid #261535;
+  border-bottom: 2px solid #261535;
+  transform: translateY(-1px) rotate(-45deg);
+}
+body input[type=radio]:checked::before {
+  width: 8px;
+  height: 8px;
+  border: 0;
+  border-radius: 50%;
+  background: #28143a;
+  transform: none;
+}
+label:has(input:is([type=checkbox],[type=radio]):enabled), summary { cursor: pointer }
+summary::marker { color: var(--violet) }
+body input[type=range]:where(:not(.bar-control *)) {
+  appearance: none;
+  cursor: pointer;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: linear-gradient(to right, var(--violet) var(--fill), #503c65 var(--fill)) center / 100% 5px no-repeat;
+}
+input[type=range]::-webkit-slider-thumb {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border: 2px solid #f0dfff;
+  border-radius: 50%;
+  background: #9a69d4;
+  box-shadow: 0 1px 5px #140a21;
+}
+input[type=range]::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border: 2px solid #f0dfff;
+  border-radius: 50%;
+  background: #9a69d4;
+}
+@media (prefers-reduced-motion: reduce) {
+  button, input, textarea, summary, .primary { transition: none }
+}
+@media (forced-colors: active) {
+  body input:is([type=checkbox],[type=radio],[type=range]) { appearance: auto }
+  body input:checked::before { display: none }
+}

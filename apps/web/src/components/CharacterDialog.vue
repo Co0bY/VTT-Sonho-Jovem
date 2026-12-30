@@ -224,7 +224,7 @@ function openSheetWindow() {
   viewport.name = 'viewport'
   viewport.content = 'width=device-width, initial-scale=1'
   popupDocument.head.append(base, viewport)
-  for (const stylesheet of document.head.querySelectorAll('style, link[rel="stylesheet"]')) {
+  for (const stylesheet of document.head.querySelectorAll('style, link[rel="stylesheet"], link[rel="icon"]')) {
     popupDocument.head.append(popupDocument.importNode(stylesheet, true))
   }
 

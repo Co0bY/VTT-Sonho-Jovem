@@ -5,3 +5,6 @@
     </q-page-container>
   </q-layout>
 </template>
+
+<style src="./styles.css"></style>
+<style src="./controls.css"></style>
