@@ -19,6 +19,7 @@ export type LowerFloor = Pick<Scene, 'id' | 'floor_number' | 'background_url' | 
 }
 export type Scene = {
   root_id: string
+  stairs: { col:number; row:number; destination:number }[]
   floor_number: number
   levels: number[]
   below: LowerFloor[]

@@ -19,7 +19,7 @@ import CharactersPanel from '../components/CharactersPanel.vue'
 import TokenPropertiesDialog from '../components/TokenPropertiesDialog.vue'
 import ImageTransformDialog from '../components/ImageTransformDialog.vue'
 import type { MapPing, ChatPage, Tabletop, Tool, Token, TokenPropertiesUpdate, Scene, Layer, Rect, Character, CharacterCard, Message } from '../tabletop/types'
-import type { Point } from '../tabletop/geometry'
+import { squareAt, type Point } from '../tabletop/geometry'
 const route = useRoute()
 const id = String(route.params.id)
 const endpoint = `campaigns/${encodeURIComponent(id)}/tabletop`
@@ -36,6 +36,7 @@ const compactCharacters=ref(false)
 const characterDialog=ref(false),characterTarget=ref<Character|null>(null)
 const characterEditor = ref<InstanceType<typeof CharacterDialog>>()
 
+const placingStairs = ref(false)
 const editingLayer=ref<Layer>('geral'),objectName=ref(''),objectFile=ref<File>(),objectInput=ref<HTMLInputElement>()
 const transformTarget=ref<{id:string;name:string;rect:Rect;layer:Layer}|null>(null)
 const master = computed(() => state.value?.role === 'mestre')
@@ -234,7 +235,7 @@ async function action(work: () => Promise<void>) {
 }
 async function moveToken(tokenId: string, point: Point) {
   await action(async () => {
-    const token = await api<Token>(`${endpoint}/tokens/${tokenId}/move`, { x: Math.round(point.x), y: Math.round(point.y) })
+    const token = await api<Token>(`${endpoint}/tokens/${tokenId}/move`, { sceneId: state.value?.scene.id, x: Math.round(point.x), y: Math.round(point.y) })
     if (state.value) state.value.tokens = state.value.tokens.map(t => t.id === tokenId ? {...t,...token} : t)
   })
 }
@@ -315,6 +316,38 @@ async function createScene(settings: object) {
   return ok ? created?.id : undefined
 }
 async function saveScene(sceneId: string, settings: object) { return action(async () => { await api(`${endpoint}/scenes/${sceneId}/settings`, settings) }) }
+watch([tool, editingLayer, () => state.value?.scene.id, () => state.value?.scene.grid_type], () => {
+  placingStairs.value = false
+}, { flush: 'sync' })
+
+function toggleStairs() {
+  tool.value = 'select'
+  selected.value = ''
+  placingStairs.value = !placingStairs.value
+}
+
+const stairDestination = computed(() => {
+  const table = state.value
+  if (!table) return
+  const { stairs, cell_size } = table.scene
+  const candidates = selected.value ? table.tokens.filter(t => t.id === selected.value) : table.tokens
+  for (const token of candidates) {
+    if (token.layer !== 'geral' || (!master.value && token.owner_id !== table.user.id)) continue
+    const {col,row} = squareAt(token,cell_size)
+    const stair = stairs?.find(s => s.col === col && s.row === row)
+    if (stair) return stair.destination
+  }
+  return undefined
+})
+
+async function setStair(at: Point) {
+  const scene = state.value?.scene
+  if (!scene) return
+  const {col,row} = squareAt(at,scene.cell_size)
+  const remove = scene.stairs.some(s => s.col === col && s.row === row)
+  await action(async () => { await api(`${endpoint}/stairs`, {sceneId:scene.id,col,row,remove}) })
+}
+
 async function chooseFloor(floor: number) {
   const rootId = state.value?.scene.root_id
   await action(async () => { await api(`${endpoint}/floor`, { rootId, floor }) })
@@ -362,9 +395,9 @@ onBeforeUnmount(() => {
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20M2 15h20M8 4v5m8-5v5m-4 0v6m-4 0v5m8-5v5"/></svg>
         </button><button v-if="master" title="Novo personagem" aria-label="Novo personagem" @click="openPanel('characters'); openCharacter()">+</button><button title="Configurar cenário" aria-label="Configurar cenário" @click="openPanel('settings')">▦</button><button title="Centralizar cenário" aria-label="Centralizar cenário" @click="board?.center()"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M7 12h10m-5-5v10" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button></div><span class="tools-bottom">SJ</span></nav>
         <section class="table-scene" aria-label="Área de jogo"><div v-if="master" class="layer-picker"><label for="active-layer">Camada de edição</label><FilterSelect id="active-layer" aria-label="Camada de edição" v-model="editingLayer" :options="editingLayers" compact /></div><div class="scene-caption"><span class="scene-dot"></span> {{ state.scene.name }} <span class="scene-dimensions">{{ Math.ceil(state.scene.width / state.scene.cell_size) }} × {{ Math.ceil(state.scene.height / state.scene.cell_size) }} células · {{ state.scene.snap && state.scene.grid_type !== 'none' ? 'Encaixe ativo' : 'Movimento livre' }}</span></div>
-          <FloorPicker :scene="state.scene" :editing="master && editingLayer === 'fundo'" :busy="busy"
+          <FloorPicker :placing="placingStairs" @toggle-stairs="toggleStairs" :destination="stairDestination" :scene="state.scene" :editing="master && editingLayer === 'fundo'" :busy="busy"
             @choose="chooseFloor" @upload="uploadBackground(state.scene.id, $event)" />
-          <TabletopBoard @ping="sendPing" :ruler-color="state.user.ruler_color" :wall-options="wallOptions" :wall-id="wallId" @pick-wall="pickWall" @wall="changeWall" :key="state.scene.root_id" ref="board" :scene="state.scene" :tokens="state.tokens" :objects="state.objects" :layer="master ? editingLayer : 'geral'" :user-id="state.user.id" :master="master" :tool="tool" :selected="selected" :locked="busy" @move="moveToken" @resize="resizeToken" @rotate="rotateToken" @select="selected = $event" @properties="openTokenProperties" @zoom="zoom = $event" @transform="transformImage" @edit="editImage" @remove="removeSelected" @place="placeCharacter" />
+          <TabletopBoard :placing-stairs="placingStairs" @stair="setStair" @ping="sendPing" :ruler-color="state.user.ruler_color" :wall-options="wallOptions" :wall-id="wallId" @pick-wall="pickWall" @wall="changeWall" :key="state.scene.root_id" ref="board" :scene="state.scene" :tokens="state.tokens" :objects="state.objects" :layer="master ? editingLayer : 'geral'" :user-id="state.user.id" :master="master" :tool="tool" :selected="selected" :locked="busy" @move="moveToken" @resize="resizeToken" @rotate="rotateToken" @select="selected = $event" @properties="openTokenProperties" @zoom="zoom = $event" @transform="transformImage" @edit="editImage" @remove="removeSelected" @place="placeCharacter" />
           <div v-if="selectedToken" class="selection-info">
             <span aria-hidden="true" :style="{ background: selectedToken.color }"></span>
             <strong>{{ selectedToken.name }}</strong>

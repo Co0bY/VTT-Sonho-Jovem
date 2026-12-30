@@ -362,6 +362,7 @@ async function main(){
   const moveStair=(x,status=201)=>request(`${base}/tokens/${downstairs.id}/move`,status,{x,y:168},1)
   const playerTable=()=>request(base,200,undefined,1)
   await chooseFloor(2,1)
+  assert.equal((await playerTable()).scene.stairs.length,0)
   await moveStair(168,403)
   await chooseFloor(1,1)
   await moveStair(168)

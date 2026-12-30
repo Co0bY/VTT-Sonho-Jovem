@@ -2,8 +2,8 @@
 import { computed } from 'vue'
 import type { Scene } from '../tabletop/types'
 
-const props = defineProps<{ scene: Scene; editing: boolean; busy: boolean }>()
-const emit = defineEmits<{ choose: [floor: number]; upload: [file: File] }>()
+const props = defineProps<{ scene: Scene; placing: boolean; destination?: number; editing: boolean; busy: boolean }>()
+const emit = defineEmits<{ toggleStairs: []; choose: [floor: number]; upload: [file: File] }>()
 const levels = computed(() => props.editing ? Array.from({ length: 10 }, (_, i) => i + 1) : props.scene.levels)
 function pickImage() {
   const picker = document.createElement('input')
@@ -27,6 +27,15 @@ function pickImage() {
       <option v-if="!levels.includes(scene.floor_number)" :value="scene.floor_number" disabled>Andar {{ scene.floor_number }}</option>
       <option v-for="level in levels" :key="level" :value="level">Andar {{ level }}{{ editing && !scene.levels.includes(level) ? ' · vazio' : '' }}</option>
     </select>
+    <button v-if="editing && scene.grid_type === 'square'" :aria-pressed="placing" :disabled="busy"
+      title="Clique em um quadrado para ligar ao andar de cima ou em uma escada para remover"
+      @click="emit('toggleStairs')">Escada</button>
+    <span v-if="editing && placing" class="stair-help">
+      {{ scene.floor_number === 10 ? 'Clique na escada para remover' : 'Clique para ligar ao andar ' + (scene.floor_number + 1) + ' ou remover uma escada' }}
+    </span>
+    <button v-if="!editing && destination" :disabled="busy" @click="emit('choose', destination)">
+      {{ destination > scene.floor_number ? 'Subir' : 'Descer' }} para o {{ destination }}º
+    </button>
     <button v-if="editing" type="button" :disabled="busy" title="Envie um PNG transparente para mostrar os andares inferiores" @click="pickImage">
       {{ scene.background_url ? 'Trocar fundo' : 'Adicionar fundo' }}
     </button>
@@ -39,5 +48,8 @@ function pickImage() {
 .floor-picker select,.floor-picker button { font:inherit;font-size:12px;color:white;background:#352843;
   padding:6px;border-radius:5px;border:1px solid #604774;cursor:pointer }
 .floor-picker button { background:#70469a }
+.floor-picker button[aria-pressed=true] { background:#f6ce84;color:#261834 }
+.stair-help { position:absolute;bottom:calc(100% + 5px);right:0;background:#231a30;padding:6px 10px;
+  font-size:12px;border-radius:6px;width:max-content;max-width:80vw }
 @media(max-width:600px){.floor-picker{right:6px;gap:3px;padding:4px}.floor-picker svg{display:none}}
 </style>

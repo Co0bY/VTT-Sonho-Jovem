@@ -331,11 +331,14 @@ class ApiController {
       return { tokens: visibleTokens, objects: images, fog }
     }
     const { tokens: visibleTokens, objects: visibleObjects, fog } = await renderFloor(access.scene)
+    const visibleStairs = stairs.rows.filter(({col,row}) => !fog || tokenPointVisible({
+      x: (col + 0.5) * access.scene.cell_size, y: (row + 0.5) * access.scene.cell_size,
+    }, fog.view))
     const below = await Promise.all(access.below.map(async floor => ({
       id: floor.id, floor_number: floor.floor_number, background_url: this.scenes.present(floor).background_url,
       background_transform: floor.background_transform, barriers: floor.barriers, ...await renderFloor(floor),
     })))
-    return { characters:characters.rows.map(character=>this.characters.present(character, { editable: access.master || character.owner_id === access.user.id, master: access.master })), character_folders:characterFolders.rows, folders:folders.rows, campaign: access.campaign, user: access.user, role: access.master ? 'mestre' : 'jogador', scene: { ...this.scenes.present(access.scene), stairs: stairs.rows, levels: access.levels, below, pings: this.pings.list(access.scene.id), barriers:access.scene.barriers, undoBarrier: access.master ? access.scene.barrier_undo.at(-1)?.id : undefined, fog }, scenes: sceneList.rows.map(scene => this.scenes.present(scene)), tokens: visibleTokens, objects: visibleObjects, ...chat, members: members.rows }
+    return { characters:characters.rows.map(character=>this.characters.present(character, { editable: access.master || character.owner_id === access.user.id, master: access.master })), character_folders:characterFolders.rows, folders:folders.rows, campaign: access.campaign, user: access.user, role: access.master ? 'mestre' : 'jogador', scene: { ...this.scenes.present(access.scene), stairs: visibleStairs, levels: access.levels, below, pings: this.pings.list(access.scene.id), barriers:access.scene.barriers, undoBarrier: access.master ? access.scene.barrier_undo.at(-1)?.id : undefined, fog }, scenes: sceneList.rows.map(scene => this.scenes.present(scene)), tokens: visibleTokens, objects: visibleObjects, ...chat, members: members.rows }
   }
   @Post('campaigns/:id/tabletop/settings') async tableSettings(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() req: Request) {
     this.accounts.mutation(req)
@@ -645,8 +648,8 @@ class ApiController {
     }
     const result = await this.db.pool.query(`UPDATE tabletop_tokens SET x=$1,y=$2,width=$8,height=$9,scene_id=$7 WHERE id=$3 AND campaign_id=$4 AND ($5::boolean OR (owner_id=$6 AND layer='geral')) AND scene_id=$13
       AND ($13=$7 OR EXISTS(SELECT 1 FROM tabletop_stairs WHERE scene_id=$13 AND destination=$7
-        AND col=floor($10::float8/$14) AND row_index=floor($11::float8/$14)))
-      AND x=$10 AND y=$11 AND EXISTS(SELECT 1 FROM tabletop_scenes WHERE id=$7 AND barriers=$12::jsonb)
+        AND col=floor($10::float8/$14::int) AND row_index=floor($11::float8/$14::int)))
+      AND x=$10 AND y=$11 AND EXISTS(SELECT 1 FROM tabletop_scenes WHERE id=$7 AND barriers=$12::jsonb AND cell_size=$14::int)
       RETURNING *`, [coords.x, coords.y, tokenId, id, access.master, access.user.id, access.scene.id,size.width,size.height,
       start.x,start.y,JSON.stringify(access.scene.barriers),start.scene_id,access.scene.cell_size])
     if (!result.rowCount) throw new ForbiddenException('Você não pode mover este token.')

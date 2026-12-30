@@ -10,8 +10,8 @@ import { tokenBarColor, tokenConditions } from '../tabletop/token-settings'
 import { distancePixels, drawTokenFog, tokenVisibility, tokenPointVisible, type Sector } from '../tabletop/token-vision'
 import type { LowerFloor, Scene, Token, Tool, Layer, SceneObject, Rect } from '../tabletop/types'
 import { minimumTokenSize, rotationAngle, tokenBounds, hexGridSegments, imagePoint, imageContains, resizeImage, toWorld, zoomAt, tokenPosition, measureRuler, type Camera, type Point } from '../tabletop/geometry'
-const props = defineProps<{ scene: Scene; rulerColor: string; wallOptions: WallOptions; wallId: string; tokens: Token[]; objects: SceneObject[]; layer: Layer; userId: string; master: boolean; tool: Tool; selected: string; locked: boolean }>()
-const emit = defineEmits<{ ping: [point: Point]; wall: [action: WallAction]; pickWall: [id: string]; move: [id: string, point: Point]; select: [id: string]; properties: [id: string]; zoom: [percent: number]; transform: [id:string,rect:Rect]; edit: [id:string,rect:Rect]; remove: [id:string]; place:[id:string,point:Point]; resize:[id:string,rect:Rect]; rotate:[id:string,rotation:number,free:boolean] }>()
+const props = defineProps<{ placingStairs: boolean; scene: Scene; rulerColor: string; wallOptions: WallOptions; wallId: string; tokens: Token[]; objects: SceneObject[]; layer: Layer; userId: string; master: boolean; tool: Tool; selected: string; locked: boolean }>()
+const emit = defineEmits<{ stair: [point: Point]; ping: [point: Point]; wall: [action: WallAction]; pickWall: [id: string]; move: [id: string, point: Point]; select: [id: string]; properties: [id: string]; zoom: [percent: number]; transform: [id:string,rect:Rect]; edit: [id:string,rect:Rect]; remove: [id:string]; place:[id:string,point:Point]; resize:[id:string,rect:Rect]; rotate:[id:string,rotation:number,free:boolean] }>()
 const host = ref<HTMLDivElement>(), fog = ref<HTMLCanvasElement>(), failure = ref(''), backgroundError = ref(''), backgroundLoading = ref(false)
 const backgrounds = new Map<string, Texture>()
 const floorMasks = new Map<string, { canvas: HTMLCanvasElement; texture: Texture }>()
@@ -213,6 +213,7 @@ function paint() {
   // Não mostre o andar inferior enquanto a imagem que o cobre ainda está carregando.
   const stack = [...props.scene.below, props.scene]
   if (stack.every(floor => !floor.background_url || backgrounds.has(floor.background_url))) {
+    const activeIds = new Set(props.tokens.map(token => token.id))
     for (const [index, floor] of props.scene.below.entries()) {
       drawBackground(floor, false)
       drawObjects('fundo', floor.objects)
@@ -221,7 +222,7 @@ function paint() {
       for (const barrier of floor.barriers) drawBarrier(walls, barrier, camera.scale, false, false)
       world.addChild(walls)
       drawObjects('geral', floor.objects)
-      drawTokens('geral', floor.tokens)
+      drawTokens('geral', floor.tokens.filter(token => !activeIds.has(token.id)))
       if (floor.fog) drawLowerFog(floor, app.screen.width, app.screen.height)
       const gap = stack[index + 1]!.floor_number - floor.floor_number
       world.addChild(new Graphics().rect(0, 0, width, height).fill({color:0x1e3058, alpha: .13 + Math.min(4, gap-1)*.035}))
@@ -317,6 +318,22 @@ function paint() {
       .fill({ color: 0xff789e, alpha: .22 }).stroke({ color: 0xffafc7, width: 1.5 / camera.scale })
   }
   world.addChild(structures)
+  for (const stair of props.scene.stairs ?? []) {
+    const up = stair.destination > props.scene.floor_number
+    const tile = new Graphics().roundRect(2, 2, 60, 60, 7).fill({ color:0x292038, alpha:.85 })
+      .stroke({ color:0xffda91, width:2 })
+    tile.moveTo(8,48).lineTo(19,48).lineTo(19,36).lineTo(30,36).lineTo(30,24)
+      .lineTo(41,24).lineTo(41,12).lineTo(55,12).stroke({ color:0xffda91, width:4 })
+    const label = new Text({ text:(up ? '↑' : '↓') + stair.destination,
+      style:{ fontFamily:'Arial', fontWeight:'bold', fontSize:17, fill:0xffffff } })
+    label.anchor.set(1,1)
+    label.position.set(58,58)
+    const marker = new Container()
+    marker.addChild(tile, label)
+    marker.position.set(stair.col * cell, stair.row * cell)
+    marker.scale.set(cell / 64)
+    world.addChild(marker)
+  }
   drawObjects('geral');drawTokens('geral');drawObjects('mestre');drawTokens('mestre')
   drawHandles()
   wallMarker = guides ? world.addChild(new Graphics()) : undefined
@@ -609,6 +626,10 @@ function down(event: PointerEvent) {
   if (![0, 1, 2].includes(event.button)) return
   event.preventDefault(); host.value.focus(); host.value.setPointerCapture(event.pointerId)
   const screen = point(event), at = toWorld(screen, camera)
+  if (event.button === 0 && props.placingStairs && props.master && props.layer === 'fundo') {
+    if (!props.locked) emit('stair', at)
+    return
+  }
   if (event.button === 0 && props.tool === 'walls' && props.master && props.layer === 'fundo') {
     if (!props.locked) beginWall(event.pointerId, at, event.ctrlKey || event.metaKey)
     return
@@ -847,7 +868,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('contextmenu', preventBrowserMenu, true); document.removeEventListener('pointerdown', resetRightClick, true); disposed = true;tokenVersion++;tokenAbort?.abort(); backgroundVersion++; backgroundAbort?.abort();objectVersion++;objectAbort?.abort(); observer?.disconnect(); host.value?.removeEventListener('wheel', wheel); if (app) app.destroy(true, { children: true }); for(const texture of backgrounds.values())texture.destroy(true);for(const mask of floorMasks.values())mask.texture.destroy(true);for(const texture of objectTextures.values())texture.destroy(true);for(const texture of tokenTextures.values())texture.destroy(true) })
 defineExpose({ cancelDrawing, zoomBy, center, placementPoint, focus:()=>host.value?.focus() })
 </script>
-<template><div ref="host" class="pixi-board" :class="`tool-${tool}`" tabindex="0" role="application" aria-label="Cenário da mesa. Arraste para navegar, use a roda para zoom. Selecione um token e use as setas para movê-lo ou Delete para excluir. Imagens: cantos mantêm proporção no grid; Alt permite tamanho livre." @dragover="dragOver" @drop="dropCharacter" @pointerdown="down" @pointermove="move" @pointerleave="leaveBoard" @pointerup="up" @pointercancel="up" @lostpointercapture="cancelTokenDrag" @contextmenu.prevent @dblclick="doubleClick" @keydown="keyboard" @keyup="keyboard"><p v-if="failure" role="alert" class="board-failure">{{ failure }}</p><p v-if="backgroundLoading" class="background-status" role="status">Carregando imagem…</p><p v-if="tokenImageError" class="background-status" role="alert">{{ tokenImageError }}</p><p v-if="backgroundError" class="background-status" role="alert">{{ backgroundError }}</p></div><canvas ref="fog" class="board-fog" hidden aria-hidden="true"></canvas>
+<template><div ref="host" class="pixi-board" :style="placingStairs ? {cursor:'crosshair'} : undefined" :class="`tool-${tool}`" tabindex="0" role="application" aria-label="Cenário da mesa. Arraste para navegar, use a roda para zoom. Selecione um token e use as setas para movê-lo ou Delete para excluir. Imagens: cantos mantêm proporção no grid; Alt permite tamanho livre." @dragover="dragOver" @drop="dropCharacter" @pointerdown="down" @pointermove="move" @pointerleave="leaveBoard" @pointerup="up" @pointercancel="up" @lostpointercapture="cancelTokenDrag" @contextmenu.prevent @dblclick="doubleClick" @keydown="keyboard" @keyup="keyboard"><p v-if="failure" role="alert" class="board-failure">{{ failure }}</p><p v-if="backgroundLoading" class="background-status" role="status">Carregando imagem…</p><p v-if="tokenImageError" class="background-status" role="alert">{{ tokenImageError }}</p><p v-if="backgroundError" class="background-status" role="alert">{{ backgroundError }}</p></div><canvas ref="fog" class="board-fog" hidden aria-hidden="true"></canvas>
   <div v-if="scene.pings?.length" class="ping-layer" aria-hidden="true">
     <span v-for="ping in scene.pings" :key="ping.id" class="map-ping"
       :style="{ color:ping.color, left:(pingCamera.x + ping.x * pingCamera.scale) + 'px', top:(pingCamera.y + ping.y * pingCamera.scale) + 'px' }"></span>

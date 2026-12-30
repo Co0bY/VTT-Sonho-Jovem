@@ -90,6 +90,34 @@ async function checkFloors() {
   assert.equal((await snapshot()).tokens.length,2)
   await view.selectOption('1')
   await until(async()=>screenshotHasColor(client,await clip(224),[0,238,85],5))
+  const stairButton=page.getByRole('button',{name:'Escada',exact:true})
+  await stairButton.click()
+  const board=page.locator('.pixi-board')
+  const bounds=await board.boundingBox()
+  const landing={x:bounds.width/2-32,y:bounds.height/2-32}
+  await board.click({position:landing})
+  await until(async()=> (await snapshot()).scene.stairs.length===1)
+  await client.getByRole('button',{name:'Subir para o 2º'}).click()
+  await until(async()=> await view.inputValue()==='2' && await view.isEnabled())
+  const x=area.x+area.width/2-32, y=area.y+area.height/2-32
+  await client.mouse.move(x,y)
+  await client.mouse.down()
+  await client.mouse.move(x+64,y,{steps:8})
+  await client.mouse.up()
+  await until(async()=> (await snapshot()).tokens.length===1)
+  await until(async()=> await view.isEnabled() && await client.getByText('Descer para o 1º').count()===0)
+  await client.mouse.click(x+64,y)
+  await client.keyboard.press('ArrowLeft')
+  await client.getByRole('button',{name:'Descer para o 1º'}).click()
+  await until(async()=> await view.inputValue()==='1' && await view.isEnabled())
+  await client.mouse.click(x,y)
+  await client.keyboard.press('ArrowRight')
+  await until(async()=> (await snapshot()).tokens.some(t=>t.x===288) && await view.isEnabled())
+  await board.click({position:landing})
+  await until(async()=> (await snapshot()).scene.stairs.length===0)
+  await client.mouse.click(x+64,y)
+  await client.keyboard.press('ArrowLeft')
+  await until(async()=> (await snapshot()).tokens.some(t=>t.x===224))
   await post('barriers',{action:'create',sceneId:root.id,barrier:{
     kind:'wall',interactive:false,transparent:false,points:[{x:160,y:0},{x:160,y:384}]}})
   const wall=(await snapshot()).scene.barriers[0]
@@ -161,6 +189,12 @@ async function main() {
   await db.query('INSERT INTO campaigns(id,owner_id,name,description,system) VALUES($1,$2,$3,$4,$5)',[campaignId,ownerId,'Crônicas do Crepúsculo','Uma aventura para testar o cenário, reunir o grupo e deixar os dados decidirem.','Sistema próprio'])
   await db.query('INSERT INTO campaign_members VALUES($1,$2)',[campaignId,playerId])
   browser=await chromium.launch({headless:true,args:['--no-sandbox','--enable-unsafe-swiftshader']})
+  if (process.argv.includes('--floors')) {
+    await checkFloors()
+    assert.deepEqual(errors,[])
+    console.log('PASS andares, escadas e visão')
+    return
+  }
   const ownerContext=await contextFor(ownerToken)
   await ownerContext.addInitScript(()=>{
     window.diceSounds=0
