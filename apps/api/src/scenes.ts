@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException, ConflictException } from '@nestjs/common'
+import type { PoolClient } from 'pg'
 import { randomUUID } from 'node:crypto'
 import type { BarrierUndo } from './barriers'
 import type { Barrier } from './barrier-geometry'
@@ -6,6 +7,8 @@ import type { AmbientLight } from './token-vision'
 import { Database } from './database'
 import { integer } from './tabletop-rules'
 import { sceneSize, sceneError } from './scene-dimensions'
+const floorNumber = (value: unknown) => integer(value, 1, 2_147_483_647, 'Andar') // PostgreSQL integer
+type Connection = Pick<PoolClient, 'query'>
 export const UNITS = ['mm','cm','m','km','in','ft','yd','mi']
 export function ambientLight(value: unknown): AmbientLight | undefined {
   if (value === undefined || value === 'bright' || value === 'dim' || value === 'dark') return value
@@ -47,9 +50,9 @@ export class Scenes {
       below: levels.filter(level => level.floor_number < scene.floor_number) }
   }
 
-  private async ensureFloor(root: SceneRow, floor: number) {
+  private async ensureFloor(root: SceneRow, floor: number, connection: Connection = this.db.pool) {
     if (floor > 1) {
-      await this.db.pool.query(`INSERT INTO tabletop_scenes
+      await connection.query(`INSERT INTO tabletop_scenes
         (id,campaign_id,name,floor_parent,floor_number,width,height,cell_size,grid_type,grid_visible,grid_color,
          grid_opacity,snap,distance_per_cell,distance_unit,battle_fog,ambient_light)
         SELECT $1,campaign_id,$1::uuid::text,id,$2,width,height,cell_size,grid_type,grid_visible,grid_color,
@@ -67,8 +70,7 @@ export class Scenes {
       await this.db.pool.query(`DELETE FROM tabletop_stairs WHERE (scene_id=$1 OR destination=$1)
         AND col=$2 AND row_index=$3`, [scene.id,col,row])
     } else {
-      const upper = scene.floor_number + 1
-      integer(upper, 1, 2147483647, 'Andar')
+      const upper = floorNumber(scene.floor_number + 1)
       await this.ensureFloor(root,upper)
       try {
         await this.db.pool.query(`INSERT INTO tabletop_stairs(scene_id,destination,col,row_index)
@@ -84,18 +86,33 @@ export class Scenes {
   }
 
   async createFloor(root: SceneRow, userId: string) {
-    const {rows} = await this.db.pool.query(`SELECT max(floor_number) AS highest FROM tabletop_scenes
-      WHERE id=$1 OR floor_parent=$1`, [root.id])
-    const floor = integer(rows[0].highest + 1, 1, 2147483647, 'Andar')
-    await this.ensureFloor(root,floor)
-    return this.selectFloor(root,userId,[floor],floor)
+    const client = await this.db.pool.connect()
+    try {
+      await client.query('BEGIN')
+      // Serialize concurrent clicks from different tabs before reading the highest floor.
+      const locked = await client.query('SELECT id FROM tabletop_scenes WHERE id=$1 FOR UPDATE',[root.id])
+      if (!locked.rowCount) throw new NotFoundException('Cenário indisponível.')
+      const {rows} = await client.query(`SELECT max(floor_number) AS highest FROM tabletop_scenes
+        WHERE id=$1 OR floor_parent=$1`, [root.id])
+      const floor = floorNumber(rows[0].highest + 1)
+      await this.ensureFloor(root,floor,client)
+      await this.saveFloorView(root,userId,floor,client)
+      await client.query('COMMIT')
+      return {ok:true}
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally { client.release() }
   }
 
   async selectFloor(root: SceneRow, userId: string, levels: number[], value: unknown) {
-    const floor = integer(value, 1, 2147483647, 'Andar')
+    const floor = floorNumber(value)
     if (!levels.includes(floor)) throw new NotFoundException('Andar indisponível.')
+    return this.saveFloorView(root,userId,floor,this.db.pool)
+  }
 
-    await this.db.pool.query(`INSERT INTO tabletop_floor_views(root_id,user_id,floor_number) VALUES ($1,$2,$3)
+  private async saveFloorView(root: SceneRow, userId: string, floor: number, connection: Connection) {
+    await connection.query(`INSERT INTO tabletop_floor_views(root_id,user_id,floor_number) VALUES ($1,$2,$3)
       ON CONFLICT (root_id,user_id) DO UPDATE SET floor_number=excluded.floor_number`,[root.id,userId,floor])
     return { ok: true }
   }
