@@ -27,3 +27,4 @@ Em 30/12/2026 passaram os comandos abaixo no WSL.
 - `pnpm --filter @vtt/api test:integration` verifica autenticação, mesa e rolagens do chat.
 - Em apps/web, `pnpm test` (45 testes), `pnpm typecheck` e `pnpm build`.
 - Em apps/api, `node --env-file=../../.env test/tabletop-browser.cjs --launcher` verifica as 48 opções rápidas, visibilidade, rolagem avançada e celular. Na primeira revisão visual a área avançada deixava o último resultado parcialmente fora da tela. Agora o painel rola até o total e o teste verifica sua posição em 360 × 640.
+- A suíte completa do navegador passou. Foi necessário aguardar as consultas pendentes da mesa antes de fechar o contexto do Chromium para que o processo também encerrasse corretamente.

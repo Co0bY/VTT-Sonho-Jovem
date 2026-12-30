@@ -1205,6 +1205,10 @@ async function main() {
   console.log('PASS navegador: dashboard → mesa, renderização PixiJS, propriedades, barras vinculadas, auras, condições, imagem e névoa do token, tokens pequenos ampliados ao grid na colocação e no arraste, giro de 15 graus/Alt livre, alças de tokens com tamanho proporcional/Alt, rotação persistida e marcador colorido com inicial, PNG transparente e nome com cor verificados por pixels, personagens de campanha com Aparência/Token separados, criação sem presença automática, arraste para cenário vazio e remoção sem perder cadastro, edição e pop-up mobile, movimento por teclado e arraste real, chat/dados compartilhados, dados 3D e áudio, paginação de chat com posição preservada, duas sessões, pastas com criação/renomeação, recolhimento, movimentação e persistência após reload, exclusão de pasta mantendo o cenário, troca direta Quadrado/Hexagonal com comparação de pixels, com e sem imagem e após reload em Hexagonal, tipos Quadrado/Hexagonal/Nenhum, bloqueio e reativação dos controles de aparência sem perda de valores, cor e opacidade do grid persistidas, campo/barra de opacidade sincronizados, configuração, persistência após reload e layout mobile sem overflow, criação/escala de cenários, upload e renderização de imagem, ativação compartilhada, pop-ups, duplo clique no fundo e nos objetos, alças proporcionais ao grid em objetos e fundo, Alt para tamanho livre, exclusão pelo modal e Delete em objeto/token sem interferir em campos de edição, rotação, ângulo persistido após reload e confirmado no pop-up, camada Mestre privada, dimensões por quadrados/pixels e ajuste conjunto do cenário ao tamanho da imagem.')
 }
 main().catch(error=>{console.error(error);process.exitCode=1}).finally(async()=>{
-  if(browser)await browser.close()
+  if (browser) {
+    // Let the last routed poll finish before disposing its request context.
+    await Promise.all(browser.contexts().map(context=>context.unrouteAll({behavior:'wait'})))
+    await browser.close()
+  }
   try {await db.query('DELETE FROM campaigns WHERE id=$1',[campaignId]);await db.query('DELETE FROM users WHERE id=ANY($1)',[[ownerId,playerId]])} finally {await db.end();if(storageRoot)await rm(storageRoot,{recursive:true,force:true});for(const server of servers){try{process.kill(-server.pid,'SIGTERM')}catch{}}}
 })
