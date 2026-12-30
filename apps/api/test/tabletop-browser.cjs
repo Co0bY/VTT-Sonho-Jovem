@@ -875,7 +875,11 @@ async function main() {
   async function canvasSnapshot(){
     await page.locator('.q-dialog').waitFor({state:'hidden'})
     await page.locator('.background-status').waitFor({state:'hidden'})
-    return page.locator('.pixi-board canvas').screenshot({animations:'disabled'})
+    // The floor picker floats above the canvas. Its rounded input corners can
+    // rasterize differently after a dialog closes. checkFloors covers the picker.
+    return page.locator('.pixi-board canvas').screenshot({
+      animations:'disabled', style:'.floor-picker { visibility:hidden }',
+    })
   }
   async function gridRoundTrip(sceneName,reloadHex=false){
     await page.locator('.pixi-board').focus();await page.keyboard.press('Escape')
@@ -1010,6 +1014,8 @@ async function main() {
   const objectScale=Math.max(0.02,Math.min(1,Math.min((sceneBounds.width-140)/resizedScene.width,(sceneBounds.height-140)/resizedScene.height)))
   const objectX=sceneBounds.x+(sceneBounds.width-resizedScene.width*objectScale)/2+(object.x+object.width/2)*objectScale
   const objectY=sceneBounds.y+(sceneBounds.height-resizedScene.height*objectScale)/2+(object.y+object.height/2)*objectScale
+  await page.locator('.layer-object-list').getByText('Árvore',{exact:true}).waitFor()
+  await page.waitForFunction(()=>!document.querySelector('.table-status')?.textContent.includes('Salvando'))
   await page.mouse.dblclick(objectX,objectY)
   await page.getByRole('heading',{name:'Redimensionar imagem',exact:true}).waitFor()
   await page.getByLabel('Largura (pixels)',{exact:true}).fill('320')
