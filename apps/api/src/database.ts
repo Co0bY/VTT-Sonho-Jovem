@@ -179,9 +179,37 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
         END $$;
         DROP TRIGGER IF EXISTS initialize_campaign_scene_trigger ON campaigns;
         CREATE TRIGGER initialize_campaign_scene_trigger AFTER INSERT ON campaigns FOR EACH ROW EXECUTE FUNCTION initialize_campaign_scene();
+        ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS floor_parent uuid REFERENCES tabletop_scenes(id) ON DELETE CASCADE;
+        ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS floor_number integer NOT NULL DEFAULT 1
+          CHECK (floor_number >= 1 AND (floor_parent IS NULL) = (floor_number=1));
+        CREATE UNIQUE INDEX IF NOT EXISTS scene_floor_unique ON tabletop_scenes(floor_parent,floor_number);
+        CREATE TABLE IF NOT EXISTS tabletop_stairs (
+          scene_id uuid REFERENCES tabletop_scenes(id) ON DELETE CASCADE,
+          destination uuid NOT NULL REFERENCES tabletop_scenes(id) ON DELETE CASCADE,
+          col integer CHECK(col>=0), row_index integer CHECK(row_index>=0),
+          PRIMARY KEY(scene_id,col,row_index),
+          CHECK(scene_id<>destination)
+        );
+        CREATE TABLE IF NOT EXISTS tabletop_floor_views (
+          root_id uuid REFERENCES tabletop_scenes(id) ON DELETE CASCADE,
+          user_id uuid REFERENCES users(id) ON DELETE CASCADE,
+          floor_number integer NOT NULL CHECK(floor_number >= 1),
+          PRIMARY KEY(root_id,user_id)
+        );
+        DO $$ BEGIN
+          IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='tabletop_scenes'::regclass
+            AND attname='floor_number' AND atttypid='smallint'::regtype) THEN
+            ALTER TABLE tabletop_scenes DROP CONSTRAINT tabletop_scenes_check,
+              ALTER COLUMN floor_number TYPE integer,
+              ADD CONSTRAINT scene_floor_positive CHECK (floor_number >= 1 AND (floor_parent IS NULL) = (floor_number=1));
+            ALTER TABLE tabletop_floor_views DROP CONSTRAINT tabletop_floor_views_floor_number_check,
+              ALTER COLUMN floor_number TYPE integer,
+              ADD CONSTRAINT view_floor_positive CHECK (floor_number >= 1);
+          END IF;
+        END $$;
         CREATE OR REPLACE FUNCTION require_one_scene() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
           PERFORM id FROM campaigns WHERE id=OLD.campaign_id FOR UPDATE;
-          IF FOUND AND (SELECT count(*) FROM tabletop_scenes WHERE campaign_id=OLD.campaign_id)<=1 THEN
+          IF FOUND AND OLD.floor_parent IS NULL AND (SELECT count(*) FROM tabletop_scenes WHERE campaign_id=OLD.campaign_id AND floor_parent IS NULL)<=1 THEN
             RAISE EXCEPTION 'A mesa precisa ter pelo menos um cenário.' USING ERRCODE='23514';
           END IF;
           RETURN OLD;
@@ -241,6 +269,8 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
           IF NOT FOUND THEN RETURN NULL; END IF;
           rect:=scene.background_transform;
           IF EXISTS(SELECT 1 FROM tabletop_tokens WHERE scene_id=scene.id AND (x<0 OR y<0 OR x>scene.width OR y>scene.height OR (width IS NOT NULL AND (x-width/2<0 OR y-height/2<0 OR x+width/2>scene.width OR y+height/2>scene.height))))
+            OR EXISTS(SELECT 1 FROM tabletop_stairs WHERE scene_id=scene.id AND
+              (scene.grid_type<>'square' OR (col+1)*scene.cell_size>scene.width OR (row_index+1)*scene.cell_size>scene.height))
             OR EXISTS(
               SELECT 1 FROM jsonb_array_elements(scene.barriers) b,
                 LATERAL jsonb_array_elements(b->'points') p
