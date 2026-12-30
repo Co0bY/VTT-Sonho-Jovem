@@ -9,7 +9,9 @@ type Token = Point & {
     light?: { bright: number; dim: number; angle: number }
   }
 }
-export type Sector = Point & { radius: number; angle: number; direction: number }
+export type ObjectLight = { bright:number; dim:number; angle:number; direction:number; color:string }
+type LightSource = Point & { layer:string; width:number; height:number; rotation?:number; light?:ObjectLight|null }
+export type Sector = Point & { color?:number; radius: number; angle: number; direction: number }
 export type TokenVisibility = {
   blockers: Segment[]
   ambient: AmbientLight
@@ -23,12 +25,20 @@ export function distancePixels(scene: Scene, distance: number) {
   return Math.min(distance * scene.cell_size / scene.distance_per_cell, 2 * Math.hypot(scene.width, scene.height))
 }
 
-function sector(token: Token, scene: Scene, radius: number, angle: number): Sector {
+function sector(token: Point & {rotation?:number}, scene: Scene, radius: number, angle: number): Sector {
   return { x: token.x, y: token.y, radius: distancePixels(scene, radius), angle, direction: (token.rotation ?? 0) * Math.PI / 180 - Math.PI / 2 }
 }
 
-export function tokenVisibility(tokens: Token[], scene: Scene, userId: string, master: boolean, previewId?: string): TokenVisibility {
+export function tokenVisibility(tokens: Token[], scene: Scene, userId: string, master: boolean, previewId?: string, objects: LightSource[] = []): TokenVisibility {
   const brightLights: Sector[] = [], dimLights: Sector[] = [], sight: TokenVisibility['sight'] = []
+  for (const object of objects) {
+    const {light}=object
+    if (!light || (object.layer==='mestre' && (!master || previewId))) continue
+    const center={x:object.x+object.width/2,y:object.y+object.height/2,rotation:(object.rotation??0)+light.direction}
+    const emit=(radius:number)=>({...sector(center,scene,radius,light.angle),color:parseInt(light.color.slice(1),16)})
+    if (light.bright>0) brightLights.push(emit(light.bright))
+    if (light.dim>0) dimLights.push(emit(light.dim))
+  }
   for (const token of tokens) {
     if (token.layer === 'mestre' && !master) continue
     const light = token.settings?.light

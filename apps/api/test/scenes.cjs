@@ -292,6 +292,33 @@ async function main(){
   await request(`${base}/objects/${tree.id}/remove`,403,{},1)
   await request(`${base}/objects/${tree.id}/remove`,403,{},2)
   await request(`campaigns/${other}/tabletop/objects/${tree.id}/remove`,404,{})
+  const library=`${base}/object-library`
+  await request(library,403,undefined,1)
+  await request(library,403,{sourceId:tree.id},1)
+  const template=await request(library,201,{sourceId:tree.id})
+  const lamp={name:'Lanterna',width:80,height:40,light:{bright:3,dim:6,angle:90,direction:45,color:'#ffaa44'}}
+  const itemPath=`${library}/${template.id}`
+  await request(`${itemPath}/settings`,201,lamp)
+  await request(`${itemPath}/image`,403,undefined,1)
+  await request(`${itemPath}/settings`,400,{...lamp,light:{...lamp.light,angle:361}})
+  assert.equal((await request(library,200))[0].rotation,270)
+  const placeLamp={x:100,y:200,layer:'geral',sceneId:objectState.scene.id}
+  await request(`${itemPath}/place`,403,placeLamp,1)
+  await request(`${itemPath}/place`,400,{...placeLamp,sceneId:other})
+  const copy=await request(`${itemPath}/place`,201,placeLamp)
+  const placed=(await request(base,200,undefined,1)).objects.find(o=>o.id===copy.id)
+  assert.deepEqual([placed.x,placed.y,placed.width,placed.height,placed.rotation],[60,180,80,40,270])
+  assert.deepEqual(placed.light,lamp.light)
+  const editCopy=`${base}/objects/${copy.id}/settings`
+  await request(editCopy,403,lamp,1)
+  await request(editCopy,201,{...lamp,light:null})
+  assert.equal((await request(base,200)).objects.find(o=>o.id===copy.id).light,null)
+  assert.deepEqual((await request(library,200))[0].light,lamp.light)
+  await request(`${itemPath}/remove`,201,{})
+  const copyImage=await fetch(`http://127.0.0.1:3105${placed.image_url.replace(/^\/api/,'')}`,{headers:{Cookie:`vtt_session=${cookies[1]}`}})
+  assert.equal(copyImage.status,200)
+  await copyImage.arrayBuffer()
+  await request(`${base}/objects/${copy.id}/remove`,201,{})
   const treeFile=await db.query('SELECT filename FROM tabletop_objects WHERE id=$1',[tree.id])
   await request(`${base}/objects/${tree.id}/remove`,201,{})
   assert.ok(!(await request(base,200)).objects.some(o=>o.id===tree.id))

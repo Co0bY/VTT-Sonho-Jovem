@@ -150,6 +150,18 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
           created_at timestamptz NOT NULL DEFAULT now(),
           FOREIGN KEY(scene_id,campaign_id) REFERENCES tabletop_scenes(id,campaign_id) ON DELETE CASCADE
         );
+        CREATE TABLE IF NOT EXISTS object_library (
+          id uuid PRIMARY KEY,
+          campaign_id uuid NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+          name varchar(100) NOT NULL,
+          filename text NOT NULL,
+          width double precision NOT NULL CHECK(width>=8),
+          height double precision NOT NULL CHECK(height>=8),
+          rotation double precision NOT NULL DEFAULT 0,
+          light jsonb
+        );
+        CREATE INDEX IF NOT EXISTS object_library_campaign_idx ON object_library(campaign_id);
+        ALTER TABLE tabletop_objects ADD COLUMN IF NOT EXISTS light jsonb;
         ALTER TABLE tabletop_objects ADD COLUMN IF NOT EXISTS rotation double precision NOT NULL DEFAULT 0 CHECK(rotation>=0 AND rotation<360);
         DO $$ DECLARE item record; keeper record; next_name text; suffix integer; BEGIN
           IF NOT EXISTS(SELECT 1 FROM pg_indexes WHERE indexname='tabletop_scene_name_unique') THEN

@@ -1,3 +1,4 @@
+import { ObjectLibrary } from './object-library'
 import { MapPings } from './map-pings'
 import { changeBarrier } from './barriers'
 import { blocksMove } from './barrier-geometry'
@@ -77,7 +78,7 @@ const visibleMessage = `(m.audience='all' OR m.user_id=$3 OR (m.audience='gm' AN
 @Controller()
 class ApiController {
   private readonly pings = new MapPings()
-  constructor(private readonly accounts: Accounts, private readonly db: Database, private readonly mailer: Mailer, private readonly scenes: Scenes, private readonly storage: Storage, private readonly characters:Characters, private readonly sheetModels: SheetModels) {}
+  constructor(private readonly accounts: Accounts, private readonly db: Database, private readonly mailer: Mailer, private readonly scenes: Scenes, private readonly storage: Storage, private readonly characters:Characters, private readonly sheetModels: SheetModels, private readonly library:ObjectLibrary) {}
   @Get('health') async health() { await this.db.pool.query('SELECT 1'); return { status: 'ok', database: 'up' } }
   @Post('preferences/ruler-color')
   async rulerColor(@Req() req: Request, @Body() body: { color?: unknown }) {
@@ -416,7 +417,7 @@ class ApiController {
         WHERE m.campaign_id=$1 AND ${visibleMessage} AND m.id>$2 ORDER BY m.id`, [id,cursor,access.user.id,access.master])
         .then(({ rows }) => ({ messages: rows })),
       this.group(id,access.campaign.owner_id,access.user.id),
-      this.db.pool.query("SELECT scene_id,id,name,layer,x,y,width,height,rotation FROM tabletop_objects WHERE campaign_id=$1 AND scene_id=ANY($2::uuid[]) AND ($3::boolean OR layer<>'mestre') ORDER BY created_at,id",[id,floorIds,access.master]),
+      this.db.pool.query("SELECT scene_id,id,name,layer,x,y,width,height,rotation,light FROM tabletop_objects WHERE campaign_id=$1 AND scene_id=ANY($2::uuid[]) AND ($3::boolean OR layer<>'mestre') ORDER BY created_at,id",[id,floorIds,access.master]),
       this.db.pool.query('SELECT id,name FROM tabletop_scene_folders WHERE campaign_id=$1 AND $2::boolean ORDER BY lower(name),id',[id,access.master]),
       this.db.pool.query('SELECT * FROM tabletop_characters WHERE campaign_id=$1 AND ($2::boolean OR owner_id=$3 OR $3=ANY(visible_to)) ORDER BY created_at,id',[id,access.master,access.user.id]),
       this.db.pool.query(`SELECT f.id,f.name FROM tabletop_character_folders f WHERE f.campaign_id=$1
@@ -425,7 +426,8 @@ class ApiController {
     ])
     const renderFloor = async (floor: typeof access.scene) => {
       const onFloor = tokens.rows.filter(token => token.scene_id === floor.id || token.destination === floor.id)
-      const view = tokenVisibility(onFloor, floor, access.user.id, access.master)
+      const floorObjects = objects.rows.filter(object => object.scene_id === floor.id)
+      const view = tokenVisibility(onFloor, floor, access.user.id, access.master, undefined, floorObjects)
       const fog = view.restricted ? {
         explored: await exploration(this.db.pool, floor, access.user.id, view),
         view,
@@ -445,7 +447,7 @@ class ApiController {
           token_url: token_file ? `/api/campaigns/${id}/tabletop/characters/${token.character_id}/images/token/${token_file}` : null,
         }
       })
-      const images = objects.rows.filter(object => object.scene_id === floor.id)
+      const images = floorObjects
         .map(({scene_id,...object}) => ({...object,image_url:`/api/campaigns/${id}/tabletop/objects/${object.id}/image`}))
       return { tokens: visibleTokens, objects: images, fog }
     }
@@ -594,6 +596,45 @@ class ApiController {
     if(!uuid.test(tokenId))throw new BadRequestException('Token inválido.')
     const result=await this.db.pool.query('UPDATE tabletop_tokens SET layer=$1 WHERE id=$2 AND campaign_id=$3 AND scene_id=$4 RETURNING id',[layer(body?.layer),tokenId,id,access.scene.id])
     if(!result.rowCount)throw new NotFoundException('Token não encontrado.');return {ok:true}
+  }
+  @Get('campaigns/:id/tabletop/object-library')
+  async libraryItems(@Param('id') id:string,@Req() req:Request,@Res({passthrough:true}) res:Response) {
+    res.setHeader('Cache-Control','private, no-store')
+    return this.library.list(await this.tableAccess(id,req))
+  }
+  @Post('campaigns/:id/tabletop/object-library')
+  @UseInterceptors(FileInterceptor('image',{limits:{fileSize:MAX_IMAGE_BYTES,files:1,fields:1}}))
+  async addLibraryItem(@Param('id') id:string,@Body() body:Record<string,unknown>,@UploadedFile() file:Express.Multer.File|undefined,@Req() req:Request) {
+    this.accounts.mutation(req)
+    return this.library.add(await this.tableAccess(id,req),body,file)
+  }
+  @Get('campaigns/:id/tabletop/object-library/:itemId/image')
+  async libraryImage(@Param('id') id:string,@Param('itemId') itemId:string,@Req() req:Request,@Res({passthrough:true}) res:Response) {
+    const {file,extension}=await this.library.image(await this.tableAccess(id,req),itemId)
+    res.setHeader('Content-Type',extension==='jpg'?'image/jpeg':`image/${extension}`)
+    res.setHeader('Cache-Control','private, no-store')
+    res.setHeader('X-Content-Type-Options','nosniff')
+    return new StreamableFile(file.createReadStream())
+  }
+  @Post('campaigns/:id/tabletop/object-library/:itemId/place')
+  async placeLibraryItem(@Param('id') id:string,@Param('itemId') itemId:string,@Body() body:Record<string,unknown>,@Req() req:Request) {
+    this.accounts.mutation(req)
+    return this.library.place(await this.tableAccess(id,req),itemId,body)
+  }
+  @Post('campaigns/:id/tabletop/object-library/:itemId/remove')
+  async removeLibraryItem(@Param('id') id:string,@Param('itemId') itemId:string,@Req() req:Request) {
+    this.accounts.mutation(req)
+    return this.library.remove(await this.tableAccess(id,req),itemId)
+  }
+  @Post('campaigns/:id/tabletop/object-library/:itemId/settings')
+  async configureLibraryItem(@Param('id') id:string,@Param('itemId') itemId:string,@Body() body:Record<string,unknown>,@Req() req:Request) {
+    this.accounts.mutation(req)
+    return this.library.configure(await this.tableAccess(id,req),itemId,body,true)
+  }
+  @Post('campaigns/:id/tabletop/objects/:itemId/settings')
+  async configureObject(@Param('id') id:string,@Param('itemId') itemId:string,@Body() body:Record<string,unknown>,@Req() req:Request) {
+    this.accounts.mutation(req)
+    return this.library.configure(await this.tableAccess(id,req),itemId,body,false)
   }
   @Post('campaigns/:id/tabletop/objects')
   @UseInterceptors(FileInterceptor('image',{limits:{fileSize:MAX_IMAGE_BYTES,files:1,fields:2}}))
@@ -824,5 +865,5 @@ class ApiController {
     return { campaignId: rows[0].id }
   }
 }
-@Module({ controllers: [ApiController], providers: [Database, Accounts, Mailer, Scenes, Storage, Characters, SheetModels] })
+@Module({ controllers: [ApiController], providers: [Database, Accounts, Mailer, Scenes, Storage, Characters, SheetModels, ObjectLibrary] })
 export class AppModule {}
