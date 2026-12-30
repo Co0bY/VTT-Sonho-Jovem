@@ -48,6 +48,67 @@ async function screenshotHasColor(page,buffer,color,tolerance=0){
     return false
   },{bytes:[...buffer],color,tolerance})
 }
+async function checkFloors() {
+  const post=async(path,data)=>{
+    const response=await fetch(`http://127.0.0.1:3104/campaigns/${campaignId}/tabletop/${path}`,{
+      method:'POST',headers:{Cookie:`vtt_session=${ownerToken}`,'Content-Type':'application/json'},body:JSON.stringify(data),
+    })
+    const result=await response.json()
+    assert.equal(response.status,201,JSON.stringify(result))
+    return result
+  }
+  const root=await post('scenes',{name:'Torre de vidro',width:512,height:384,cell_size:64})
+  await post(`scenes/${root.id}/activate`,{})
+  for (const x of [96,224]) await post('tokens',{name:'Vigia',owner_id:x===96?ownerId:playerId,x,y:160,color:'#00ee55'})
+  const master=await contextFor(ownerToken), guest=await contextFor(playerToken)
+  const page=await master.newPage(), client=await guest.newPage()
+  const url=`http://127.0.0.1:9014/mesas/${campaignId}`
+  await page.goto(url)
+  await page.locator('.pixi-board canvas').waitFor()
+  await chooseOption(page.getByLabel('Camada de edição',{exact:true}), 'fundo')
+  const select=page.getByLabel('Andar em exibição')
+  assert.equal(await select.locator('option').count(),10)
+  await select.selectOption('4')
+  await until(async()=> (await snapshot()).scene.floor_number===4 && await select.isEnabled())
+  const chooser=page.waitForEvent('filechooser')
+  await page.getByRole('button',{name:'Adicionar fundo',exact:true}).click()
+  await (await chooser).setFiles({name:'andar.png',mimeType:'image/png',buffer:sampleImage.transparentToken(512,384)})
+  await page.getByRole('button',{name:'Trocar fundo',exact:true}).waitFor()
+  await select.selectOption('1')
+  await until(async()=> (await snapshot()).scene.floor_number===1)
+  await client.goto(url)
+  const view=client.getByLabel('Andar em exibição')
+  await view.waitFor()
+  assert.deepEqual(await view.locator('option').allTextContents(),['Andar 1','Andar 4'])
+  await view.selectOption('4')
+  await until(async()=> await view.isEnabled() && await view.inputValue()==='4')
+  const area=await client.locator('.pixi-board').boundingBox()
+  const clip=async x=>client.screenshot({clip:{x:area.x+area.width/2-256+x+10,y:area.y+area.height/2-36,width:8,height:8}})
+  await until(async()=>screenshotHasColor(client,await clip(224),[230,70,45],6))
+  assert.ok(await screenshotHasColor(client,await clip(96),[15,193,86],10),'Token inferior sob área transparente com sombra de altura')
+  assert.equal((await snapshot()).scene.floor_number,1)
+  assert.equal((await snapshot()).tokens.length,2)
+  await view.selectOption('1')
+  await until(async()=>screenshotHasColor(client,await clip(224),[0,238,85],5))
+  await post('barriers',{action:'create',sceneId:root.id,barrier:{
+    kind:'wall',interactive:false,transparent:false,points:[{x:160,y:0},{x:160,y:384}]}})
+  const wall=(await snapshot()).scene.barriers[0]
+  await post('floor',{rootId:root.id,floor:4})
+  await post('tokens',{name:'Observador',owner_id:playerId,x:352,y:160,color:'#bbbbbb'})
+  await db.query('UPDATE tabletop_tokens SET settings=$1 WHERE campaign_id=$2 AND owner_id=$3',[
+    {vision:{enabled:true,bright:18,dim:18,dark:18,angle:360}},campaignId,playerId])
+  await post(`scenes/${root.id}/settings`,{cell_size:64,snap:true,battle_fog:true})
+  await view.selectOption('4')
+  await client.locator('.board-fog').waitFor({state:'visible'})
+  await until(async()=>screenshotHasColor(client,await clip(96),[6,10,18],5))
+  await post('floor',{rootId:root.id,floor:1})
+  await post('barriers',{action:'remove',id:wall.id,sceneId:root.id})
+  await until(async()=>screenshotHasColor(client,await clip(96),[6,200,86],8))
+  await Promise.all([master,guest].map(context=>context.unrouteAll({behavior:"wait"})))
+  await master.close()
+  await guest.close()
+}
+
 async function checkPlayerOpenings() {
   const post = async (path, data) => {
     const response = await fetch(`http://127.0.0.1:3104/campaigns/${campaignId}/tabletop/${path}`, {
@@ -988,6 +1049,7 @@ async function main() {
   assert.ok(await chat.evaluate(el=>Math.abs(el.scrollHeight-el.clientHeight-el.scrollTop)<2))
 
   await checkPlayerOpenings()
+  await checkFloors()
   assert.deepEqual(errors,[])
   console.log('PASS navegador: dashboard → mesa, renderização PixiJS, propriedades, barras vinculadas, auras, condições, imagem e névoa do token, tokens pequenos ampliados ao grid na colocação e no arraste, giro de 15 graus/Alt livre, alças de tokens com tamanho proporcional/Alt, rotação persistida e marcador colorido com inicial, PNG transparente e nome com cor verificados por pixels, personagens de campanha com Aparência/Token separados, criação sem presença automática, arraste para cenário vazio e remoção sem perder cadastro, edição e pop-up mobile, movimento por teclado e arraste real, chat/dados compartilhados, dados 3D e áudio, paginação de chat com posição preservada, duas sessões, pastas com criação/renomeação, recolhimento, movimentação e persistência após reload, exclusão de pasta mantendo o cenário, troca direta Quadrado/Hexagonal com comparação de pixels, com e sem imagem e após reload em Hexagonal, tipos Quadrado/Hexagonal/Nenhum, bloqueio e reativação dos controles de aparência sem perda de valores, cor e opacidade do grid persistidas, campo/barra de opacidade sincronizados, configuração, persistência após reload e layout mobile sem overflow, criação/escala de cenários, upload e renderização de imagem, ativação compartilhada, pop-ups, duplo clique no fundo e nos objetos, alças proporcionais ao grid em objetos e fundo, Alt para tamanho livre, exclusão pelo modal e Delete em objeto/token sem interferir em campos de edição, rotação, ângulo persistido após reload e confirmado no pop-up, camada Mestre privada, dimensões por quadrados/pixels e ajuste conjunto do cenário ao tamanho da imagem.')
 }

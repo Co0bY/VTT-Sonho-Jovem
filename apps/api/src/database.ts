@@ -179,9 +179,19 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
         END $$;
         DROP TRIGGER IF EXISTS initialize_campaign_scene_trigger ON campaigns;
         CREATE TRIGGER initialize_campaign_scene_trigger AFTER INSERT ON campaigns FOR EACH ROW EXECUTE FUNCTION initialize_campaign_scene();
+        ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS floor_parent uuid REFERENCES tabletop_scenes(id) ON DELETE CASCADE;
+        ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS floor_number smallint NOT NULL DEFAULT 1
+          CHECK (floor_number BETWEEN 1 AND 10 AND (floor_parent IS NULL) = (floor_number=1));
+        CREATE UNIQUE INDEX IF NOT EXISTS scene_floor_unique ON tabletop_scenes(floor_parent,floor_number);
+        CREATE TABLE IF NOT EXISTS tabletop_floor_views (
+          root_id uuid REFERENCES tabletop_scenes(id) ON DELETE CASCADE,
+          user_id uuid REFERENCES users(id) ON DELETE CASCADE,
+          floor_number smallint NOT NULL CHECK(floor_number BETWEEN 1 AND 10),
+          PRIMARY KEY(root_id,user_id)
+        );
         CREATE OR REPLACE FUNCTION require_one_scene() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
           PERFORM id FROM campaigns WHERE id=OLD.campaign_id FOR UPDATE;
-          IF FOUND AND (SELECT count(*) FROM tabletop_scenes WHERE campaign_id=OLD.campaign_id)<=1 THEN
+          IF FOUND AND OLD.floor_parent IS NULL AND (SELECT count(*) FROM tabletop_scenes WHERE campaign_id=OLD.campaign_id AND floor_parent IS NULL)<=1 THEN
             RAISE EXCEPTION 'A mesa precisa ter pelo menos um cenário.' USING ERRCODE='23514';
           END IF;
           RETURN OLD;
