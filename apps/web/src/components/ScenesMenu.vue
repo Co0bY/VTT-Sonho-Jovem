@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import ConfirmAction from './ConfirmAction.vue'
 import SceneLighting from './SceneLighting.vue'
+import ImagePicker from './ImagePicker.vue'
 import FilterSelect from './FilterSelect.vue'
 import { selectOptions } from '../tabletop/select-options'
 import { computed, ref, watch } from 'vue'
@@ -38,7 +40,23 @@ const dirty = ref(false), localError = ref(''), fileInput = ref<HTMLInputElement
 const current = computed(() => props.scenes.find(scene => scene.id === selected.value))
 const units = [{value:'mm',label:'Milímetros (mm)'},{value:'cm',label:'Centímetros (cm)'},{value:'m',label:'Metros (m)'},{value:'km',label:'Quilômetros (km)'},{value:'in',label:'Polegadas (in)'},{value:'ft',label:'Pés / feet (ft)'},{value:'yd',label:'Jardas (yd)'},{value:'mi',label:'Milhas (mi)'}]
 function fill() { const scene = current.value; if (!scene) return; folderId.value=scene.folder_id||'';sceneWidth.value=scene.width;sceneHeight.value=scene.height;name.value=scene.name;cellSize.value=scene.cell_size;amount.value=scene.distance_per_cell;unit.value=scene.distance_unit;gridType.value=scene.grid_type;gridColor.value=scene.grid_color;gridOpacity.value=Math.round(scene.grid_opacity*100);ambient.value=scene.ambient_light;battleFog.value=scene.battle_fog;snap.value=scene.snap;dirty.value=false }
-function select(id: string) { if (props.busy) return; if (dirty.value && !confirm('Descartar as alterações não salvas deste cenário?')) return; selected.value=id;localError.value='';fill();editDialog.value=props.master }
+const confirmation = ref<InstanceType<typeof ConfirmAction>>()
+function select(id: string) {
+  if (props.busy) return
+  const open = () => {
+    selected.value=id
+    localError.value=''
+    fill()
+    editDialog.value=props.master
+  }
+  if (!dirty.value) return open()
+  confirmation.value?.ask({
+    title: 'Descartar alterações?',
+    description: 'As alterações não salvas deste cenário serão perdidas.',
+    label: 'Descartar',
+    run: open,
+  })
+}
 watch(() => props.scenes, () => { if (!current.value) selected.value=props.activeId; if (!dirty.value) fill() }, {immediate:true})
 async function create() { localError.value='';const id=await props.create({ambient_light:newAmbient.value,battle_fog:newBattleFog.value,name:newName.value,width:newWidth.value,height:newHeight.value,cell_size:newCell.value,folder_id:newFolderId.value||null});if(id){newAmbient.value='bright';newBattleFog.value=false;newName.value='';selected.value=id;fill();createDialog.value=false;editDialog.value=true} }
 async function save() { if(!current.value)return; const ok=await props.save(current.value.id,{ambient_light:ambient.value,battle_fog:battleFog.value,name:name.value,folder_id:folderId.value||null,width:sceneWidth.value,height:sceneHeight.value,cell_size:Number(cellSize.value),distance_per_cell:Number(amount.value),distance_unit:unit.value,grid_type:gridType.value,grid_visible:gridType.value!=='none',grid_color:gridColor.value,grid_opacity:Number(gridOpacity.value)/100,snap:snap.value});if(ok){dirty.value=false;fill();editDialog.value=false} }
@@ -50,10 +68,19 @@ async function upload(event: Event) {
   if(!['image/png','image/jpeg','image/webp'].includes(file.type)){localError.value='Selecione uma imagem PNG, JPEG ou WebP.';input.value='';return}
   await props.upload(current.value.id,file);input.value=''
 }
-async function removeScene(id:string){if(confirm('Excluir este cenário e seus tokens/objetos?'))await props.remove(id)}
+function removeScene(id: string) {
+  confirmation.value?.ask({
+    title: 'Excluir este cenário?',
+    description: 'Todos os andares, tokens e objetos deste cenário serão removidos. Esta ação não pode ser desfeita.',
+    label: 'Excluir cenário',
+    run: () => props.remove(id),
+  })
+}
 </script>
 <template>
-  <section class="panel-content scenes-menu"><div class="panel-heading"><h2>Cenários</h2><span>{{ scenes.length }} {{ master ? 'NA CAMPANHA' : 'EM EXIBIÇÃO' }}</span></div><p class="panel-help">{{ master ? 'Prepare seus cenários e escolha qual exibir ao grupo.' : 'O mestre escolhe o cenário compartilhado com o grupo.' }}</p>
+  <section class="panel-content scenes-menu">
+    <ConfirmAction ref="confirmation" />
+    <div class="panel-heading"><h2>Cenários</h2><span>{{ scenes.length }} {{ master ? 'NA CAMPANHA' : 'EM EXIBIÇÃO' }}</span></div><p class="panel-help">{{ master ? 'Prepare seus cenários e escolha qual exibir ao grupo.' : 'O mestre escolhe o cenário compartilhado com o grupo.' }}</p>
     <button v-if="master" class="primary full" :disabled="busy" @click="newName = ''; newWidth=3200;newHeight=2200;newCell=64;newFolderId=''; createDialog = true">+ Novo cenário</button>
     <button v-if="master" class="table-button new-folder" :disabled="busy" @click="editFolder()">+ Nova pasta</button>
     <section v-for="group in groups" :key="group.id" class="scene-folder" :aria-label="master ? `Pasta ${group.name}` : 'Cenário em exibição'">
@@ -67,7 +94,7 @@ async function removeScene(id:string){if(confirm('Excluir este cenário e seus t
       <SceneLighting v-model="ambient" :disabled="busy" @update:model-value="dirty=true" />
       <p v-if="battleFog" class="scene-hint">Cada jogador vê pelos próprios tokens. Áreas exploradas ficam escuras e as desconhecidas ficam pretas.</p>
       <label class="table-checkbox"><input v-model="snap" type="checkbox" :disabled="busy || gridType === 'none'"> Encaixar tokens no grid</label><p v-if="error" role="alert" class="scene-upload-error">{{ error }}</p><div class="modal-actions"><button type="button" class="text-button" :disabled="busy" @click="editDialog = false; dirty = false">Fechar</button><button class="primary" :disabled="busy || !dirty">Salvar cenário</button></div></form>
-      <div class="scene-background"><h3>Imagem principal de fundo · Andar 1</h3><img v-if="current.background_url" :src="current.background_url" :alt="`Fundo de ${current.name}`" class="scene-preview"><label>Selecionar imagem<input ref="fileInput" type="file" accept="image/png,image/jpeg,image/webp" :disabled="busy" @change="upload"></label><p class="panel-help">Até 10 MB. Para mover ou redimensionar, selecione a camada Fundo e dê dois cliques na imagem.</p><p v-if="localError" role="alert" class="scene-upload-error">{{ localError }}</p></div>
+      <div class="scene-background"><h3>Imagem principal de fundo · Andar 1</h3><img v-if="current.background_url" :src="current.background_url" :alt="`Fundo de ${current.name}`" class="scene-preview"><label>Selecionar imagem<ImagePicker><input ref="fileInput" type="file" aria-label="Selecionar imagem" accept="image/png,image/jpeg,image/webp" :disabled="busy" @change="upload"></ImagePicker></label><p class="panel-help">Até 10 MB. Para mover ou redimensionar, selecione a camada Fundo e dê dois cliques na imagem.</p><p v-if="localError" role="alert" class="scene-upload-error">{{ localError }}</p></div>
     </q-card-section></q-card></q-dialog>
   </section>
 </template>

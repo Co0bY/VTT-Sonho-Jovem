@@ -32,6 +32,7 @@ button {
   border-radius: 7px;
   padding: 6px 10px;
 }
+.auth-tabs button, .filters button, .panel-tabs button { border-radius: 0 }
 button, input, textarea, summary, .primary {
   transition: background-color .15s, border-color .15s, box-shadow .15s, color .15s, filter .15s;
 }
@@ -52,7 +53,7 @@ body :is(button, input, textarea, summary, a):focus-visible {
   outline-offset: 2px;
 }
 body :is(input:not([type]), input[type=text], input[type=number], input[type=email],
-  input[type=password], input[type=search], textarea, input[type=file]):where(:not(.plain-control, .filter-select-input)) {
+  input[type=password], input[type=search], textarea):where(:not(.plain-control, .filter-select-input)) {
   background-color: var(--well);
   color: var(--ink);
   border-color: var(--edge);
@@ -67,19 +68,6 @@ body :is(input, textarea):where(:not(.plain-control, .filter-select-input)):focu
 }
 input[type=number] { appearance: textfield; font-variant-numeric: tabular-nums }
 input::-webkit-inner-spin-button, input::-webkit-outer-spin-button { appearance: none; margin: 0 }
-body input[type=file] { padding: 6px; overflow: hidden; text-overflow: ellipsis; cursor: pointer }
-input::file-selector-button {
-  font: inherit;
-  font-weight: 600;
-  color: #ecdaff;
-  background: #422e58;
-  border: 1px solid #755496;
-  border-radius: 6px;
-  padding: 7px 9px;
-  margin-right: 8px;
-  cursor: pointer;
-}
-input:enabled::file-selector-button:hover { background: #5b4079 }
 input[type=color] { appearance: none; padding: 4px; cursor: pointer; border-radius: 8px }
 input[type=color]::-webkit-color-swatch-wrapper { padding: 0 }
 input[type=color]::-webkit-color-swatch { border: 1px solid #ffffff45; border-radius: 4px }
