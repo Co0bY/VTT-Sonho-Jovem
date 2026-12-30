@@ -21,6 +21,7 @@ export type Scene = {
   root_id: string
   stairs: { col:number; row:number; destination:number }[]
   floor_number: number
+  createdLevels?: number[]
   levels: number[]
   below: LowerFloor[]
   pings: MapPing[]

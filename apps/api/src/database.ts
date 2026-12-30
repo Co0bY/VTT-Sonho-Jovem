@@ -180,8 +180,8 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
         DROP TRIGGER IF EXISTS initialize_campaign_scene_trigger ON campaigns;
         CREATE TRIGGER initialize_campaign_scene_trigger AFTER INSERT ON campaigns FOR EACH ROW EXECUTE FUNCTION initialize_campaign_scene();
         ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS floor_parent uuid REFERENCES tabletop_scenes(id) ON DELETE CASCADE;
-        ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS floor_number smallint NOT NULL DEFAULT 1
-          CHECK (floor_number BETWEEN 1 AND 10 AND (floor_parent IS NULL) = (floor_number=1));
+        ALTER TABLE tabletop_scenes ADD COLUMN IF NOT EXISTS floor_number integer NOT NULL DEFAULT 1
+          CHECK (floor_number >= 1 AND (floor_parent IS NULL) = (floor_number=1));
         CREATE UNIQUE INDEX IF NOT EXISTS scene_floor_unique ON tabletop_scenes(floor_parent,floor_number);
         CREATE TABLE IF NOT EXISTS tabletop_stairs (
           scene_id uuid REFERENCES tabletop_scenes(id) ON DELETE CASCADE,
@@ -193,9 +193,20 @@ export class Database implements OnModuleInit, OnApplicationShutdown {
         CREATE TABLE IF NOT EXISTS tabletop_floor_views (
           root_id uuid REFERENCES tabletop_scenes(id) ON DELETE CASCADE,
           user_id uuid REFERENCES users(id) ON DELETE CASCADE,
-          floor_number smallint NOT NULL CHECK(floor_number BETWEEN 1 AND 10),
+          floor_number integer NOT NULL CHECK(floor_number >= 1),
           PRIMARY KEY(root_id,user_id)
         );
+        DO $$ BEGIN
+          IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='tabletop_scenes'::regclass
+            AND attname='floor_number' AND atttypid='smallint'::regtype) THEN
+            ALTER TABLE tabletop_scenes DROP CONSTRAINT tabletop_scenes_check,
+              ALTER COLUMN floor_number TYPE integer,
+              ADD CONSTRAINT scene_floor_positive CHECK (floor_number >= 1 AND (floor_parent IS NULL) = (floor_number=1));
+            ALTER TABLE tabletop_floor_views DROP CONSTRAINT tabletop_floor_views_floor_number_check,
+              ALTER COLUMN floor_number TYPE integer,
+              ADD CONSTRAINT view_floor_positive CHECK (floor_number >= 1);
+          END IF;
+        END $$;
         CREATE OR REPLACE FUNCTION require_one_scene() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
           PERFORM id FROM campaigns WHERE id=OLD.campaign_id FOR UPDATE;
           IF FOUND AND OLD.floor_parent IS NULL AND (SELECT count(*) FROM tabletop_scenes WHERE campaign_id=OLD.campaign_id AND floor_parent IS NULL)<=1 THEN

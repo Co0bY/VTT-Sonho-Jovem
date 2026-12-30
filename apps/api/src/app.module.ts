@@ -259,12 +259,51 @@ class ApiController {
     return this.scenes.setStair(root,scene,body)
   }
 
+  @Post('campaigns/:id/tabletop/floor/create')
+  async createFloor(@Param('id') id: string, @Req() req: Request, @Body() body: {rootId?: string}) {
+    this.accounts.mutation(req)
+    const {root, user, master} = await this.tableAccess(id,req)
+    if (!master) throw new ForbiddenException('Somente o mestre pode criar andares.')
+    if (body?.rootId !== root.id) throw new ConflictException('O cenário ativo mudou.')
+    return this.scenes.createFloor(root,user.id)
+  }
+
+  @Post('campaigns/:id/tabletop/floor/remove')
+  async removeFloor(@Param('id') id: string, @Req() req: Request, @Body() body: {sceneId?: string}) {
+    this.accounts.mutation(req)
+    const {root,scene,master,campaign} = await this.tableAccess(id,req)
+    if (!master) throw new ForbiddenException('Somente o mestre pode excluir andares.')
+    if (body?.sceneId !== scene.id) throw new ConflictException('O andar ativo mudou.')
+    if (!scene.floor_parent) throw new BadRequestException('O primeiro andar é a base do cenário.')
+    const client = await this.db.pool.connect()
+    const files: string[] = []
+    try {
+      await client.query('BEGIN')
+      await client.query('SELECT id FROM campaigns WHERE id=$1 FOR UPDATE',[id])
+      const floor = await client.query('SELECT background_file FROM tabletop_scenes WHERE id=$1 AND floor_parent=$2 FOR UPDATE',[scene.id,root.id])
+      if (!floor.rowCount) throw new ConflictException('Andar já excluído.')
+      const objects = await client.query('SELECT filename FROM tabletop_objects WHERE scene_id=$1',[scene.id])
+      files.push(floor.rows[0].background_file,...objects.rows.map(item=>item.filename))
+      await client.query('DELETE FROM tabletop_floor_views WHERE root_id=$1 AND floor_number=$2',[root.id,scene.floor_number])
+      await client.query('DELETE FROM tabletop_scenes WHERE id=$1 AND floor_parent=$2',[scene.id,root.id])
+      await client.query('COMMIT')
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally { client.release() }
+    for (const filename of files.filter(Boolean)) {
+      try { await this.storage.remove(campaign.owner_id,id,'cenarios',filename) }
+      catch { console.warn('Não foi possível limpar uma imagem do andar excluído.') }
+    }
+    return {ok:true}
+  }
+
   @Post('campaigns/:id/tabletop/floor')
   async floor(@Param('id') id: string, @Req() req: Request, @Body() body: { rootId?: string; floor?: unknown }) {
     this.accounts.mutation(req)
-    const { root, user, master, levels } = await this.tableAccess(id, req)
+    const { root, user, createdLevels, levels } = await this.tableAccess(id, req)
     if (body?.rootId !== root.id) throw new ConflictException('O cenário ativo mudou.')
-    return this.scenes.selectFloor(root, user.id, master, levels, body.floor)
+    return this.scenes.selectFloor(root, user.id, createdLevels ?? levels, body.floor)
   }
 
   @Post('campaigns/:id/tabletop/pings')
@@ -338,7 +377,7 @@ class ApiController {
       id: floor.id, floor_number: floor.floor_number, background_url: this.scenes.present(floor).background_url,
       background_transform: floor.background_transform, barriers: floor.barriers, ...await renderFloor(floor),
     })))
-    return { characters:characters.rows.map(character=>this.characters.present(character, { editable: access.master || character.owner_id === access.user.id, master: access.master })), character_folders:characterFolders.rows, folders:folders.rows, campaign: access.campaign, user: access.user, role: access.master ? 'mestre' : 'jogador', scene: { ...this.scenes.present(access.scene), stairs: visibleStairs, levels: access.levels, below, pings: this.pings.list(access.scene.id), barriers:access.scene.barriers, undoBarrier: access.master ? access.scene.barrier_undo.at(-1)?.id : undefined, fog }, scenes: sceneList.rows.map(scene => this.scenes.present(scene)), tokens: visibleTokens, objects: visibleObjects, ...chat, members: members.rows }
+    return { characters:characters.rows.map(character=>this.characters.present(character, { editable: access.master || character.owner_id === access.user.id, master: access.master })), character_folders:characterFolders.rows, folders:folders.rows, campaign: access.campaign, user: access.user, role: access.master ? 'mestre' : 'jogador', scene: { ...this.scenes.present(access.scene), stairs: visibleStairs, createdLevels: access.createdLevels, levels: access.levels, below, pings: this.pings.list(access.scene.id), barriers:access.scene.barriers, undoBarrier: access.master ? access.scene.barrier_undo.at(-1)?.id : undefined, fog }, scenes: sceneList.rows.map(scene => this.scenes.present(scene)), tokens: visibleTokens, objects: visibleObjects, ...chat, members: members.rows }
   }
   @Post('campaigns/:id/tabletop/settings') async tableSettings(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() req: Request) {
     this.accounts.mutation(req)

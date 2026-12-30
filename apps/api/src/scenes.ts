@@ -43,7 +43,7 @@ export class Scenes {
     const selected = result.rows.find(level => level.chosen && (master || level.occupied))
     const current = selected ?? (master ? root : levels[0] ?? root)
     const scene = { ...current, name: root.name, folder_id: root.folder_id }
-    return { root, scene, levels: levels.map(level => level.floor_number),
+    return { root, scene, createdLevels: master ? result.rows.map(level => level.floor_number) : undefined, levels: levels.map(level => level.floor_number),
       below: levels.filter(level => level.floor_number < scene.floor_number) }
   }
 
@@ -68,7 +68,7 @@ export class Scenes {
         AND col=$2 AND row_index=$3`, [scene.id,col,row])
     } else {
       const upper = scene.floor_number + 1
-      if (upper > 10) throw new BadRequestException('Crie a escada no andar inferior.')
+      integer(upper, 1, 2147483647, 'Andar')
       await this.ensureFloor(root,upper)
       try {
         await this.db.pool.query(`INSERT INTO tabletop_stairs(scene_id,destination,col,row_index)
@@ -83,10 +83,18 @@ export class Scenes {
     return { ok: true }
   }
 
-  async selectFloor(root: SceneRow, userId: string, master: boolean, levels: number[], value: unknown) {
-    const floor = integer(value, 1, 10, 'Andar')
-    if (!master && !levels.includes(floor)) throw new NotFoundException('Andar indisponível.')
-    if (master) await this.ensureFloor(root, floor)
+  async createFloor(root: SceneRow, userId: string) {
+    const {rows} = await this.db.pool.query(`SELECT max(floor_number) AS highest FROM tabletop_scenes
+      WHERE id=$1 OR floor_parent=$1`, [root.id])
+    const floor = integer(rows[0].highest + 1, 1, 2147483647, 'Andar')
+    await this.ensureFloor(root,floor)
+    return this.selectFloor(root,userId,[floor],floor)
+  }
+
+  async selectFloor(root: SceneRow, userId: string, levels: number[], value: unknown) {
+    const floor = integer(value, 1, 2147483647, 'Andar')
+    if (!levels.includes(floor)) throw new NotFoundException('Andar indisponível.')
+
     await this.db.pool.query(`INSERT INTO tabletop_floor_views(root_id,user_id,floor_number) VALUES ($1,$2,$3)
       ON CONFLICT (root_id,user_id) DO UPDATE SET floor_number=excluded.floor_number`,[root.id,userId,floor])
     return { ok: true }
